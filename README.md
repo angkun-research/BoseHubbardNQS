@@ -2,16 +2,18 @@
 
 [![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://angkun-research.github.io/BoseHubbardNQS/)
 
-Neural quantum states for one- and two-dimensional Bose–Hubbard models, with
-PyTorch training, CPU/CUDA variational Monte Carlo, and a Julia interface.
+BoseHubbardNQS uses Julia to call Python and PyTorch to evaluate neural quantum
+states for one- and two-dimensional Bose–Hubbard models on CPU or CUDA.
 
 **[Documentation](https://angkun-research.github.io/BoseHubbardNQS/)**
 — guides, API reference, examples, and benchmark results.
 
-The Python numerical engines provide ED references, supervised fitting,
-fixed-number sampling, energy gradients, stochastic reconfiguration and
-observables. Julia evaluates the same models one configuration or one batch of
-walkers at a time, and launches the existing 2D workflows.
+`nn_value` and `nn_values` evaluate single configurations and batches of
+walkers through PythonCall in the Julia process. Julia can also launch 2D
+training and measurement workflows in separate processes using the same
+Python executable. The Python engine provides ED references, supervised
+fitting, fixed-number sampling, energy gradients, stochastic reconfiguration
+and observables.
 
 - [Getting started](docs/site/getting-started.md)
 - [1D model and examples](docs/site/model-1d.md)
@@ -26,42 +28,66 @@ walkers at a time, and launches the existing 2D workflows.
 
 ## Start small
 
-Run from the repository root:
+The setup requires `julia` and `python3` on your `PATH` and Python's `venv`
+module. Run these commands from the repository root.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python pythonTest/TrainVMCstates.py \
-  --arch FCNet --L 4 --Ntot 4 --Nmax 4 --epochs 20 \
-  --device cpu --ed-reference --output data/example-1d.pt
 ./julia-local -e 'using Pkg; Pkg.instantiate()'
 ```
 
-The short run demonstrates the workflow; it does not reproduce a converged
-benchmark. CUDA requires a compatible PyTorch build and driver. The
-`julia-local` launcher selects this checkout's Python environment for PythonCall.
+The `./julia-local` launcher runs `julia --project=.` and tells PythonCall to use
+the checkout's `.venv/bin/python`.
+
+Create a four-site checkpoint with the Python training script to try scalar
+and batched inference from Julia.
+
+```bash
+.venv/bin/python pythonTest/TrainVMCstates.py \
+  --arch FCNet --L 4 --Ntot 4 --Nmax 4 --epochs 20 \
+  --device cpu --ed-reference --output data/example-1d.pt
+```
+
+The short run creates a four-site demonstration checkpoint with `Nmax=4`.
+CUDA requires a compatible PyTorch build and driver.
+
+From the repository root, open an interactive Julia session to evaluate the
+checkpoint.
+
+```bash
+./julia-local
+```
 
 ```julia
 using BoseHubbardNQS
 
-# Existing scalar calls keep their CPU default and Float64 return value.
 model = load_nn("data/example-1d.pt")
 logpsi = nn_value(model, [1, 1, 1, 1])
 
-# Optional device selection and one configuration per column.
-model_gpu = load_nn("data/example-1d.pt"; device="auto")
+# Each column is one configuration.
 configs = hcat([1, 1, 1, 1], [0, 2, 1, 1])
-logpsi_batch = nn_values(model_gpu, configs)
+logpsi_batch = nn_values(model, configs)
 ```
 
-`device="auto"` selects CUDA when available to PyTorch, otherwise CPU. An
-explicit unavailable CUDA request raises an error. Outputs are **unnormalized
-real log amplitudes**, not probabilities. The batch matrix has shape
-`(sites, walkers)` and results preserve column order.
+`load_nn` defaults to CPU. Pass `device="auto"` to select CUDA when available
+to PyTorch and CPU otherwise. An explicit unavailable CUDA request raises an
+error. Both calls return **unnormalized real log amplitudes** as `Float64`
+values. The batch matrix has shape `(sites, walkers)` and results preserve
+column order.
 
 ## Two-dimensional models
 
-Train a small checkpoint with the Python CLI:
+Run a small 2D workflow from Julia using the same launcher.
+
+```bash
+./julia-local example/integration_2d.jl
+```
+
+The example calls `train_ed_2d` to fit a model, loads the resulting checkpoint
+with `load_nn_2d`, and runs measurements with `evaluate_2d`.
+
+You can also train a 2D checkpoint with the Python CLI and load it from Julia.
 
 ```bash
 .venv/bin/python -B pythonTest/2D/train_ed.py \
@@ -70,9 +96,14 @@ Train a small checkpoint with the Python CLI:
   --output outputs/docs-example/ed-2x3.pt
 ```
 
-Then load it through Julia:
+The Python CLI resolves `--output` relative to `pythonTest/2D/` and requires a
+fresh output path for each run. Julia loads relative checkpoint paths from the
+current working directory. From a `./julia-local` session opened at the
+repository root, load the checkpoint.
 
 ```julia
+using BoseHubbardNQS
+
 model2d = load_nn_2d("pythonTest/2D/outputs/docs-example/ed-2x3.pt")
 sigma = [1, 1, 1, 1, 1, 1]
 logpsi2d = nn_value(model2d, sigma)
@@ -80,10 +111,10 @@ values2d = nn_values(model2d, hcat(sigma, [0, 2, 1, 1, 1, 1]))
 ```
 
 `NQS2D` retains the saved geometry, dtype, architecture and physical metadata.
-`train_ed_2d`, `train_vmc_2d` and `evaluate_2d` launch the established Python
-programs in isolated subprocesses and return reports and paths. They do not
-reimplement ED or VMC in Julia. See [the API](docs/site/api/julia.md) for
-keyword and path conventions and [the runnable example](example/integration_2d.jl).
+The `train_ed_2d`, `train_vmc_2d` and `evaluate_2d` wrappers return Julia
+dictionaries with reports and output paths. To load a checkpoint from a
+training result, call `load_nn_2d(result["paths"]["checkpoint"])`.
+[Julia workflow options and paths](docs/site/api/julia.md)
 
 The 2D families are FCNet, JastrowNet, Conv2DNet, RBMNet, TransformerNet,
 Conv2DTransformerNet and GroupEquivariantConv2DNet. The GCNN uses D4-tied local
@@ -112,9 +143,10 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
 ./julia-local test/runtests.jl
 ```
 
-Set `BHNQS_TEST_CUDA=1` for optional actual GPU bridge checks on a CUDA-capable
-machine. GitHub CI runs CPU tests with generated small checkpoints; the website
-build has its own lightweight Python environment and performs no training.
+GitHub CI runs the Julia end-to-end bridge checks in `test/` and the Python
+bridge checks in `tests/` on CPU with generated small checkpoints. Set
+`BHNQS_TEST_CUDA=1` for optional GPU bridge checks on a CUDA-capable machine.
+The website build has its own lightweight Python environment.
 
 The [1D benchmark report](docs/VMC_BENCHMARKS.md) and
 [completed GCNN study](pythonTest/2D/docs/GCNN_STUDY.md) distinguish exact
