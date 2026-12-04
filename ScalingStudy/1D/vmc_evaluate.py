@@ -41,10 +41,15 @@ def prepare(args):
         raise ValueError("use at least two fresh chains, positive burn-in, batch steps, threads and chunk size")
     if not math.isfinite(args.confidence) or not 0 < args.confidence < 1:
         raise ValueError("confidence must lie strictly between zero and one")
+    fraction = getattr(args, "nonlocal_transfer_fraction", None)
+    if fraction is not None and not 0 < fraction <= 1:
+        raise ValueError("nonlocal transfer fraction must be in (0, 1]")
     if not args.checkpoint.is_file() or args.output.exists():
         raise ValueError("provide an existing checkpoint file and a new output directory")
     config = vars(args).copy()
     config.pop("dry_run")
+    if fraction is None:
+        config.pop("nonlocal_transfer_fraction", None)
     if args.retain_every == 1:
         config.pop("retain_every")
     config.update(checkpoint=str(args.checkpoint.resolve()), output=str(args.output.resolve()),
@@ -72,8 +77,11 @@ def run(args):
     from vmc_eval_fit import evaluate
 
     started_from = source_provenance()
-    for path in ("ScalingStudy/1D/vmc_evaluate.py", "ScalingStudy/1D/vmc_eval_fit.py", "pythonTest/vmc_utils.py",
-                 "pythonTest/vmc_utils_gpu.py"):
+    sources = ["ScalingStudy/1D/vmc_evaluate.py", "ScalingStudy/1D/vmc_eval_fit.py",
+               "pythonTest/vmc_utils.py", "pythonTest/vmc_utils_gpu.py"]
+    if "nonlocal_transfer_fraction" in config:
+        sources.append("ScalingStudy/1D/vmc_proposals.py")
+    for path in sources:
         started_from["source_sha256"][path] = hashlib.sha256((REPO / path).read_bytes()).hexdigest()
     output = Path(config["output"])
     output.mkdir(parents=True, exist_ok=False)
@@ -100,6 +108,8 @@ def main():
     parser.add_argument("--steps", type=int, default=512, help="retained time steps per chain")
     parser.add_argument("--retain-every", type=int, default=1,
                         help="actual proposals per chain between retained snapshots")
+    parser.add_argument("--nonlocal-transfer-fraction", type=float,
+                        help="fraction of symmetric, uniformly chosen nonlocal particle transfers")
     parser.add_argument("--batch-steps", type=int, default=16, help="retained steps buffered for local measurements")
     parser.add_argument("--block-sizes", nargs="+", type=int, default=[16, 32, 64], help="time blocks in retained steps")
     parser.add_argument("--confidence", type=float, default=0.95)

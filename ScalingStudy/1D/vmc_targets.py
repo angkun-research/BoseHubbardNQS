@@ -35,6 +35,9 @@ def compare(evaluations, dmrg):
     if len(evaluations) < 2 or len(signatures) != 1 or len(set(seeds)) != len(seeds):
         raise ValueError("comparison requires at least two distinct seeds on the same frozen checkpoint")
     key = f"L{length}-U{coupling:g}-n{cutoff}"
+    headers = (run.get("checkpoint") for run in evaluations)
+    if any(isinstance(header, dict) and header.get("arm") == "ed_transfer_diagnostic" for header in headers):
+        return {"status": "diagnostic_only", "key": key, "reason": "ED transfer excluded from cold-start thresholds"}
     reference = dmrg.get(key)
     if reference is None or reference["status"] not in ("crossing", "no_certified_crossing_below_reference"):
         return {"status": "reference_unresolved", "key": key,

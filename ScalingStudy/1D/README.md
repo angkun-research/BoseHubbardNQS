@@ -1,4 +1,4 @@
-# 1D Bose–Hubbard scaling pilot
+# 1D Bose–Hubbard capacity scaling
 
 This pilot compares how much matrix-product-state (MPS) and neural quantum
 state (NQS) capacity is needed to reproduce the ground-state energy and
@@ -9,7 +9,7 @@ Here $U$ multiplies $n_i(n_i-1)/2$. The legacy VMC code takes $U/2$.
 
 - [Study design and literature](plan.md)
 - [Run history, job IDs, and detailed verification](pilot-run.md)
-- [Numerical summary](results/pilot-summary.json) and [MPS figure](results/mps-brackets.pdf)
+- [Original pilot snapshot](results/pilot-summary.json) and [MPS figure](results/mps-brackets.pdf)
 - [Critical coupling and independent DMRG checks](../../CriticalBehavior/RESULTS.md)
 
 ## Accuracy criteria
@@ -44,9 +44,81 @@ The $L=64$ lower-cap checks were planned after earlier exploratory
 upper-cap results were available. The measured split at $L=64$
 leaves the two asymptotic exponents unresolved.
 
-## Neural results
+## Current NQS results
 
-The three VMC comparison slots were FCNet, InvariantConv1D, and
+The active sweep compares FCNet, plain Conv1D, and DihedralConv1D,
+each capped at one million trainable parameters. The table lists
+selected reproducibly passing points, with ring length followed by
+parameter count. The points use different training budgets. See the
+matched-protocol brackets before comparing parameter scaling.
+
+| Architecture | Superfluid | BKT | Deep Mott |
+| --- | --- | --- | --- |
+| FCNet | $L=16$ at 1,951, $L=24$ at 7,453, $L=32$ at 239,625 | $L=16$ at 4,005 | Open |
+| Conv1DNet | $L=16$ at 721, $L=24$ at 2,641, $L=32$ at 5,721, $L=48$ at 30,601, $L=64$ at 239,609 | $L=16$ at 1,841, $L=24$ at 5,761, $L=32$ at 60,201 | Open |
+| DihedralConv1D | $L=16$ at 184, $L=24$ at 583, $L=32$ at 969 | $L=16$ and $L=24$ at 969, $L=32$ at 30,038 | Open |
+
+All three architectures have passing points in both gapless phases.
+BKT coverage varies by architecture. At $L=48$, the
+236,881-parameter plain Conv1D BKT cohort still has two unresolved
+$G_1(24)$ checks and one energy miss after longer frozen
+evaluations. The 959,963-parameter FCNet BKT probe at $L=24$ passed
+both correlations and missed energy on its single training seed.
+The [run ledger](pilot-run.md) records the recipes and limits of
+these comparisons.
+
+### Deep Mott diagnostics
+
+The $L=12$ exact reference gives $G_1(6)=0.06326158$ at $U/t=8$.
+With a 2,029-parameter dihedral model and 192 matched updates,
+exact-fidelity, exact-energy, and sampled-energy training gave
+$G_1(6)=0.08599$, 0.09224, and 0.09781. The sampled run reached
+99.715% fidelity while overestimating the half-ring correlation
+by about 55%. The miss persisted with exact energy gradients at
+this training budget.
+
+The later 256-update exact-fidelity run at the same width and a
+learning rate of 0.003 reached infidelity 0.001205, energy error
+$0.001375t$ per site, and $G_1(6)=0.07540$. The 14,723-parameter
+arm passed the check for a matched initial wavefunction and timed
+out on V100S before writing a final report. Its saved checkpoints
+contain the initial weights. The width comparison remains open.
+
+At $L=32$, increasing the last dihedral dilation from four to
+five at fixed parameter count improved isolated-pair amplitudes.
+Both frozen evaluations still missed the long-distance correlation.
+Decomposing $G_1(16)$ showed that most of the excess comes from
+transitions between configurations with multiple particle–hole
+defects. The standard capacity brackets use the shared accuracy
+criteria. The [study plan](plan.md) describes the proposed
+complementary Mott-specific score.
+
+### Sampling and archived results
+
+Most production VMC updates retained 2,048–4,096 configurations,
+with some runs using 8,192. Fixed-checkpoint audits extended up
+to 32,768. Longer initial equilibration brought the large-ring
+observables closer to their frozen estimates, while sampled
+energy-gradient directions still varied across independent
+streams. These audits used fresh chains and measured the gradient
+before SR preconditioning.
+
+On ISAAC-NG, the archive is
+`/lustre/isaac24/scratch/awu14/BoseHubbardNQS/scaling-1d-20261123`.
+The following paths are relative to its `capacity-20261202/` directory.
+
+| Results | Archive path |
+| --- | --- |
+| Capacity reports and accounting | `summary-1d-morning-20261204/` |
+| Two-stage capacity results | `summary-1d-two-stage-l48-precision-20261204-recovered/` |
+| Particle–hole profiles and sampling audits | `fixed-checkpoint-mott-and-sampling-20261204-32k.json` |
+| $L=32$ dilation comparison | `diagnostic-l32-mott-dilation5-20261204/diagnostic-report.json` |
+| $L=12$ ED reference and recovered eigenvector | `ed-l12-deep-mott-reference-20261204-recovered/` |
+| $L=12$ completed narrow width diagnostic | `mott-l12-width-fidelity-20261204-w12/diagnostic-report.json` |
+
+### Earlier architecture pilot
+
+The original three VMC comparison slots were FCNet, InvariantConv1D, and
 ConvTransformer. FCNet was the dense baseline. The invariant convolution
 qualified after a fresh $L=10$ Mott fidelity retest. ConvTransformer
 had the lowest worst-phase-and-size median infidelity among the
@@ -106,6 +178,8 @@ the [DMRG launcher](dmrg.sbatch).
 | ED-to-VMC bridge | [`ed_vmc_bridge.py`](ed_vmc_bridge.py) runs sampled and exact-energy fits from matched initializations. |
 | VMC fit | [`vmc_train.py`](vmc_train.py) requires the corresponding completed $L=8$ and $L=10$ qualification reports. Set `--device cuda` only in a GPU allocation. |
 | Frozen evaluation | [`vmc_evaluate.py`](vmc_evaluate.py) reads a saved weight checkpoint and writes chain-aligned series. `--steps` counts retained snapshots per chain, and `--retain-every` sets the proposal stride. |
+| Capacity sweeps | [Adaptive planner](adaptive_vmc.py) and [Slurm launcher](adaptive-vmc.sbatch) run training, frozen evaluation, and report stages. [Capacity summary](capacity_summary.py) aggregates verified reports. |
+| Mott diagnostics | [Width comparison](l12-mott-width-fidelity.sbatch), [pair profiles](mott-pair-profile.sbatch), and [sampling audit](training-batch-audit.sbatch) use pinned reference and checkpoint evidence. The [dilation control](dilation5-control.sbatch) replays the verified baseline source from the archive. |
 | Reference and target reports | [`dmrg_report.py`](dmrg_report.py) loads local measurements and the optional DMRG archive. [`vmc_targets.py`](vmc_targets.py) supplies the shared threshold check and the report CLI for the original FCNet pilot. |
 
 The ED recovery and retest launchers preserve historical replay
@@ -144,15 +218,103 @@ cluster-local archive for weights and raw chain series.
 
 ## Follow-up experiments
 
-1. At $L=10$ Mott, initialize exact-gradient and sampled energy training
-   from the same ED-trained checkpoint. Track exact fidelity, energy, and
-   $G_1$ against the archived random-start controls.
-2. At $L=32$ BKT, test longer per-update burn-in and a smaller nonlocal
-   proposal fraction in separate arms. Confirm any candidate on three
-   fresh training seeds with independent frozen checks and chain diagnostics.
-3. At $L=48$ superfluid, test width 24 at the same 256-update budget
-   used for width 20. Record the cost of the wider model alongside accuracy.
-4. Sweep capacity at several sizes once a protocol passes reliably.
-   Record the smallest tested passing count, training GPU-seconds,
-   estimated FLOPs, proposals and effective samples. Retain the failures
-   and inconclusive runs when estimating threshold brackets.
+### Reproduce the original Mott warm-start bridge
+
+The [warm-start launcher](ed-mott-warm-start.sbatch) uses the supervised
+`best.pt` files under
+`ed-l10-screen/ConvTransformer-split/confirmation/ConvTransformer/seed-<seed>/mott/`
+in the pilot archive. It loads the same weights into both energy arms,
+each with a fresh Adam optimizer. The bridge records the checkpoint path,
+SHA-256, supervised seed, step, and infidelity in `config.json` and
+`result.json`. The common step-zero score and the per-arm trajectories
+include full-sector fidelity, energy, and the full `G1` profile.
+
+Submit from the checkout root. Both examples use the archived CPU
+environment. Pass an absolute Python executable as a fifth launcher
+argument to use another validated environment.
+
+```bash
+repo=$(pwd -P)
+lustre=/lustre/isaac24/scratch/awu14/BoseHubbardNQS
+archive="$lustre/scaling-1d-20261123"
+work="$lustre/scaling-1d-mott-warm-start"
+launcher="$repo/ScalingStudy/1D/ed-mott-warm-start.sbatch"
+
+sbatch --account=acf-utk0011 --partition=short --qos=short --time=00:10:00 \
+  --cpus-per-task=3 --mem=10G --chdir="$lustre" --output="$lustre/ed-mott-warm-smoke-%j.log" \
+  "$launcher" smoke "$repo" "$archive" "$work"
+
+sbatch --account=acf-utk0011 --partition=short --qos=short --time=01:00:00 \
+  --cpus-per-task=3 --mem=10G --chdir="$lustre" --array=0-2 --output="$lustre/ed-mott-warm-%A_%a.log" \
+  "$launcher" production "$repo" "$archive" "$work"
+```
+
+The smoke uses seed 101 and one update per arm. Production uses seeds
+101, 202, and 303 and matches the 256-update settings and frozen sampled
+evaluation of the random-start array 6666736. Compare each job's
+`batch-512/result.json` and `frozen-eval-512/result.json` against
+`ed-l10-mott-bridge/production-6666736/` in the archive. The archived
+cohort summary is `ed-l10-mott-bridge/production-6666736-verified-report.json`.
+Use `squeue -j JOB_ID`, `sacct -j JOB_ID --format=JobID,State,ExitCode,Elapsed`,
+and the job logs to verify completion.
+
+The [summary CLI](ed_mott_warm_start_summary.py) verifies all three
+seed pairs and the recorded initialization against the archived
+checkpoint. It writes JSON to stdout with the common step-zero scores,
+intermediate scores at updates 32 through 224, terminal scores at 256,
+and absolute errors against ED for energy per site and `G1(2,3,5)`.
+It reports the `1e-3` infidelity gate per score and on the terminal
+three-seed median for each arm and initialization.
+
+To submit it as a dependent job, set `warm_array` to the production
+array ID and reuse `repo`, `lustre`, `archive`, and `work` from above.
+
+```bash
+sbatch --dependency="afterok:$warm_array" --account=acf-utk0011 \
+  --partition=short --qos=short --time=00:05:00 --cpus-per-task=1 --mem=1G \
+  --chdir="$lustre" --output="$work/summary-$warm_array-%j.json" \
+  --error="$work/summary-$warm_array-%j.err" \
+  --wrap="'$archive/torch-cpu-6652940/bin/python' -B '$repo/ScalingStudy/1D/ed_mott_warm_start_summary.py' --archive '$archive' --warm-root '$work/production-$warm_array'"
+```
+
+### Parameter sweeps
+
+The December 2 sweep uses FCNet, Conv1DNet, and DihedralConv1D with
+at most 1,000,000 trainable parameters each. The
+[run ledger](pilot-run.md#capacity-sweep-with-a-one-million-parameter-ceiling)
+records job IDs, recipes, and the measured brackets.
+
+Run [the planner](adaptive_vmc.py) on a Slurm compute node with an
+absolute Lustre archive and a new point directory. This command
+selects a plain Conv1D width near 2,500 parameters and validates the
+ED qualification and DMRG reference.
+
+```bash
+python -B "$repo/ScalingStudy/1D/adaptive_vmc.py" plan \
+  --archive "$archive" --output "$point" --model Conv1DNet \
+  --length 24 --phase sf --band 2500 --optimizer sr --lr 0.03 \
+  --sr-lambda 0.01 --steps 512 --burn-in 48 --eval-burn-in 8192 \
+  --retain-every 16 --threads 3
+```
+
+Use
+`--device cuda --eval-device cpu` when the fit and frozen evaluations
+run in separate GPU and CPU allocations.
+
+Submit [the launcher](adaptive-vmc.sbatch) as a three-task
+`fit-eval` array using the absolute checkout, the point directory,
+and the stage as its arguments. For split execution, use `train`
+with indices 0–2 and `eval` with indices 0–5. Run the `report`
+stage after the array terminates. Reports retain numerical failures,
+independent frozen evaluations, and per-observable scores.
+[The capacity summary](capacity_summary.py) turns verified reports
+into a PDF and JSON with cold-start brackets at each update budget.
+
+For a weight-only continuation, pass `--continue-from` with the original
+three-seed run directory, plus fresh `--continuation-sampler-seed-base`
+and `--continuation-eval-seed-base` values. Feed the resulting reports
+to `capacity_summary.py` with one `--continuation-report` per report.
+The summary groups results by their two-stage recipes. For capped
+SPRING runs, set `--optimizer spring` with `--sr-lambda`,
+`--spring-momentum`, and `--spring-step-cap`. Their capacity results
+are reported alongside the standard runs with the optimizer identified.

@@ -92,9 +92,46 @@ class InvariantConv1D(nn.Module):
         return self.readout(self.features(configurations.transpose(1, 2)).mean(dim=-1)).squeeze(-1)
 
 
+class DihedralConv1D(nn.Module):
+    """Three circular layers on a ring with shared weights across orientations."""
+
+    def __init__(self, channels, width):
+        super().__init__()
+        self.lift = nn.Conv1d(channels, width, 3, padding=1, padding_mode="circular")
+        self.group_conv = nn.Conv1d(2 * width, width, 3, dilation=2, padding=2, padding_mode="circular")
+        self.group_conv_d4 = nn.Conv1d(2 * width, width, 3, dilation=4, padding=4, padding_mode="circular")
+        self.readout = nn.Linear(width, 1)
+
+    @staticmethod
+    def mix_orientations(layer, direct, reflected):
+        # Align the opposite orientation with each output's local frame.
+        # The first and second channel blocks learn same- and opposite-orientation kernels.
+        direct_input = torch.cat((direct, reflected.flip(-1)), dim=1)
+        reflected_input = torch.cat((reflected, direct.flip(-1)), dim=1)
+        oriented = torch.cat((direct_input, reflected_input), dim=0)
+        return F.silu(layer(oriented)).chunk(2, dim=0)
+
+    def site_features(self, configurations):
+        """Return (batch, orientation, channel, site) in common site coordinates.
+
+        A rotation rolls the site axis. Reflection i -> L-1-i flips the site
+        axis and swaps the two orientations.
+        """
+        sites = configurations.transpose(1, 2)
+        direct, reflected = F.silu(self.lift(torch.cat((sites, sites.flip(-1)), dim=0))).chunk(2, dim=0)
+        direct, reflected = self.mix_orientations(self.group_conv, direct, reflected)
+        direct, reflected = self.mix_orientations(self.group_conv_d4, direct, reflected)
+        return torch.stack((direct, reflected.flip(-1)), dim=1)
+
+    def forward(self, configurations):
+        return self.readout(self.site_features(configurations).mean(dim=(1, 3))).squeeze(-1)
+
+
 def build_model(arch, length, nmax, width):
     if arch == "InvariantConv1D":
         return InvariantConv1D(nmax + 1, width)
+    if arch == "DihedralConv1D":
+        return DihedralConv1D(nmax + 1, width)
     constructor = getattr(legacy_models, arch)
     model = constructor(length, nmax + 1, width) if arch != "JastrowNet" else constructor(length, nmax + 1)
     for module in model.modules():
@@ -152,13 +189,18 @@ def check_chunk_gradients(model, chunks, channels, logref):
 
 
 def translation_error(model, basis, channels):
+    return ring_symmetry_error(model, basis, channels, reflected=False)
+
+
+def ring_symmetry_error(model, basis, channels, *, reflected):
     indices = torch.linspace(0, len(basis) - 1, min(32, len(basis)), device=basis.device).long()
     sample = basis[indices]
     with torch.no_grad():
         reference = model(one_hot(sample, channels))
+        transformed = sample.flip(1) if reflected else sample
         return max(
-            (model(one_hot(sample.roll(shift, dims=1), channels)) - reference).abs().max().item()
-            for shift in range(1, sample.shape[1])
+            (model(one_hot(transformed.roll(shift, dims=1), channels)) - reference).abs().max().item()
+            for shift in range(0 if reflected else 1, sample.shape[1])
         )
 
 
@@ -221,6 +263,8 @@ def fit(config, estimate):
     initial_translation = translation_error(model, basis, channels)
     fit_started = time.perf_counter()
     sanity_seconds = 0.0
+    if arch == "DihedralConv1D":
+        initial_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
     for step in range(steps_allowed + 1):
         logits = log_amplitudes(model, chunks, channels)
         log_fidelity, gradient, _ = fidelity_terms(logits, logref)
@@ -259,7 +303,7 @@ def fit(config, estimate):
     training_seconds = time.perf_counter() - fit_started
     model.load_state_dict(best_state)
     best_translation = translation_error(model, basis, channels)
-    if arch == "InvariantConv1D" and max(initial_translation, best_translation) > 1e-5:
+    if arch in ("InvariantConv1D", "DihedralConv1D") and max(initial_translation, best_translation) > 1e-5:
         raise RuntimeError("the invariant model has an unexpected cyclic translation error")
     _, _, psi = fidelity_terms(best_logits, logref)
     unused = channels**2 if arch == "JastrowNet" else 0
@@ -282,4 +326,9 @@ def fit(config, estimate):
                     "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None},
         "cost": dict(estimate, extra_terminal_score_flops_estimate=estimate["estimated_flops_per_score"]),
     }
+    if arch == "DihedralConv1D":
+        best_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
+        if max(initial_reflection, best_reflection) > 1e-5:
+            raise RuntimeError("the dihedral model has an unexpected reflection error")
+        result["reflection_max_abs_logdiff"] = {"initial": initial_reflection, "best": best_reflection}
     return result, best_state

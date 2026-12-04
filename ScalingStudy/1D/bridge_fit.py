@@ -86,6 +86,11 @@ def sampled_arm(model, evaluator, config, settings, output, sampler_options):
     torch.manual_seed(seed)
     length, nmax = settings["length"], settings["nmax"]
     walkers = [generate_initial_state(length, length, nmax) for _ in range(config["walkers"])]
+    initial_burn_in = config.get("initial_burn_in", 0)
+    if initial_burn_in:
+        _, _, walkers, _ = Obtain_Sampling_batch_gpu(
+            model, **sampler_options, initial_states=walkers, n_steps=initial_burn_in, burnin=True,
+        )
     optimizer = torch.optim.Adam(model.parameters(), lr=config["lr"], foreach=False)
     history, checkpoints = [], []
     for step in range(1, config["steps"] + 1):
@@ -109,7 +114,10 @@ def sampled_arm(model, evaluator, config, settings, output, sampler_options):
                         "retained_samples": len(energies)})
         if step % config["score_every"] == 0 or step == config["steps"]:
             checkpoints.append(score_checkpoint(model, evaluator, settings, output, "vmc", step))
-    return {"updates": history, "checkpoints": checkpoints}
+    result = {"updates": history, "checkpoints": checkpoints}
+    if initial_burn_in:
+        result["initial_burn_in_proposals"] = initial_burn_in * config["walkers"]
+    return result
 
 
 def score_checkpoint(model, evaluator, settings, output, arm, step):
@@ -140,6 +148,8 @@ def run_bridge(config, settings, checkpoint, output):
     parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
     if parameters != model_cost(arch, length, nmax, width)[0]:
         raise RuntimeError("model parameter count differs from the ED protocol")
+    if checkpoint is not None:
+        model.load_state_dict(checkpoint["state_dict"], strict=True)
     evaluator = FullSectorEvaluation(length, nmax, coupling, device, config["chunk_size"])
     result = {
         "model_config": {key: settings[key] for key in ("length", "nmax", "width", "arch", "phase", "seed")},
@@ -148,8 +158,7 @@ def run_bridge(config, settings, checkpoint, output):
                     "device": str(device), "job_id": os.environ["SLURM_JOB_ID"],
                     "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None},
     }
-    if checkpoint is not None:
-        model.load_state_dict(checkpoint["state_dict"], strict=True)
+    if config["command"] == "score":
         result["frozen_checkpoint"] = {"arm": checkpoint.get("arm", "ed_fidelity"),
                                        "step": checkpoint.get("step", checkpoint.get("best", {}).get("step")),
                                        "exact_score": evaluator.score(model)}

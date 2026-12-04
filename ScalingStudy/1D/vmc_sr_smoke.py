@@ -6,7 +6,36 @@ import math
 import os
 
 from ed_fidelity import require_compute_node
-from vmc_sr import ridge_direction, update, workload
+from vmc_sr import ridge_direction, spring_step_scale, update, workload
+
+
+def spring_smoke(device):
+    import torch
+
+    damping, momentum = 0.01, 0.6
+    errors = {}
+    for samples, parameters in ((7, 11), (11, 7)):
+        J = torch.randn((samples, parameters), dtype=torch.float64, device=device)
+        E = torch.randn(samples, dtype=torch.float64, device=device)
+        previous = torch.randn(parameters, dtype=torch.float64, device=device)
+        prior = momentum * previous
+        A = (J - J.mean(0)) / math.sqrt(samples)
+        b = 2 * (E - E.mean()) / math.sqrt(samples)
+        normal = A.T @ A + damping * torch.eye(parameters, dtype=J.dtype, device=device)
+        direct = torch.linalg.solve(normal, A.T @ b + damping * prior)
+        for solver in ("sample", "parameter"):
+            legacy, _ = ridge_direction(J, E, damping, solver)
+            zero, _ = ridge_direction(J, E, damping, solver, prior=0 * previous)
+            torch.testing.assert_close(zero, legacy, atol=2e-10, rtol=2e-10)
+            projected, residual = ridge_direction(J, E, damping, solver, prior=prior)
+            torch.testing.assert_close(projected, direct, atol=2e-10, rtol=2e-10)
+            assert residual < 2e-10
+            errors[f"{samples}x{parameters}/{solver}"] = (projected - direct).abs().max().item()
+        norm = direct.norm().item()
+        assert spring_step_scale(0.1, norm, norm) == 0.1
+        assert math.isclose(spring_step_scale(0.1, norm / 20, norm) * norm, norm / 20)
+        assert spring_step_scale(0.1, 0.01, 0.0) == 0.1
+    print(json.dumps({"device": str(device), "spring_shifted_ridge_max_error": errors}), flush=True)
 
 
 def attention_smoke(device):
@@ -37,7 +66,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--threads", type=int, default=3)
-    parser.add_argument("--attention-only", action="store_true", help="check the L=16 ConvTransformer Jacobian")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--attention-only", action="store_true", help="check the L=16 ConvTransformer Jacobian")
+    mode.add_argument("--spring-only", action="store_true", help="check the SPRING projection and Euclidean step cap")
     args = parser.parse_args()
     if not 0 < args.threads <= require_compute_node():
         raise SystemExit("thread count exceeds the Slurm allocation")
@@ -50,6 +81,9 @@ def main():
     from vmc_utils_gpu import compute_log_psi_jacobian_vmap, local_energy_on_the_fly_gpu
 
     device = configure_runtime(dict(device=args.device, threads=args.threads, seed=123))
+    if args.spring_only:
+        spring_smoke(device)
+        return
     if args.attention_only:
         attention_smoke(device)
         return

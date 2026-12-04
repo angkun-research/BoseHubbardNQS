@@ -1,5 +1,6 @@
 """Frozen-ring observables and chain-preserving Monte Carlo diagnostics."""
 
+from functools import partial
 import hashlib
 import math
 import os
@@ -53,6 +54,8 @@ def load_frozen_model(config, device):
     information = {"arch": arch, "width": width, "sha256": digest.hexdigest(), "arm": checkpoint.get("arm"),
                    "step": checkpoint.get("step", checkpoint.get("best", {}).get("step")),
                    "training_seed": settings.get("seed"), "training_sampler_seed": settings.get("sampler_seed")}
+    if information["arm"] == "ed_transfer_diagnostic":
+        information["diagnostic"] = checkpoint["diagnostic"]
     return model, information
 
 
@@ -95,6 +98,10 @@ def sample_observables(model, config, coupling):
     chunk = config["chunk_size"]
     retain_every = config.get("retain_every", 1)
     options = dict(L=length, Nmax=nmax, t=1.0, U=coupling / 2, mu=0.0, pbc=True, evaluation_batch_size=chunk)
+    if "nonlocal_transfer_fraction" in config:
+        from vmc_proposals import mixed_proposal
+
+        options["Sampler"] = partial(mixed_proposal, fraction=config["nonlocal_transfer_fraction"])
     initial = [generate_initial_state(length, length, nmax) for _ in range(chains)]
     _, _, walkers, _ = Obtain_Sampling_batch_gpu(model, **options, initial_states=initial,
                                                 n_steps=config["burn_in"], burnin=True)

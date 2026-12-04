@@ -9,7 +9,7 @@ LEGACY_MODELS = (
     "FCNet", "RBMNet", "Conv1DNet", "Conv1DPoolNet", "TransformerNet",
     "ConvTransformer", "ViTNet",
 )
-SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D")
+SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D", "DihedralConv1D")
 MODELS = (*SCREEN_MODELS, "JastrowNet")
 ATTENTION = ("TransformerNet", "ConvTransformer", "ViTNet")
 BANDS = (2_000, 8_000, 32_000)
@@ -52,6 +52,14 @@ def model_cost(arch, length, nmax, width):
     if arch == "InvariantConv1D":
         return conv_params + (3 * width + 1) * width + output_params, (
             conv_flops + 6 * length * width**2 + length * width + 2 * width
+        )
+    if arch == "DihedralConv1D":
+        group_params = (6 * width + 1) * width
+        group_flops = 12 * length * width**2
+        # Shared lift and group kernels run once per orientation. The mean
+        # uses 2L terms per channel, followed by one scalar linear readout.
+        return conv_params + 2 * group_params + output_params, (
+            2 * (conv_flops + 2 * group_flops) + 2 * length * width + 2 * width
         )
 
     flat_params = (length * width + 1) * width + output_params

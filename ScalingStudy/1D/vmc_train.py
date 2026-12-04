@@ -14,6 +14,7 @@ from pathlib import Path
 from statistics import median
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 
@@ -61,6 +62,29 @@ def qualification(path, length, arch):
             "completed_tasks": expected_tasks, "median_infidelity": medians}
 
 
+def coupling_schedule(tokens, steps, target):
+    segments = []
+    start = 1
+    for token in tokens:
+        try:
+            coupling_text, duration_text = token.split(":")
+            coupling, duration = float(coupling_text), int(duration_text)
+        except ValueError as error:
+            raise ValueError(f"invalid coupling segment {token!r}; use U:updates") from error
+        if not math.isfinite(coupling) or coupling <= 0 or duration <= 0:
+            raise ValueError("ramp couplings must be finite and positive and durations must be positive")
+        segments.append({"u_phys_over_t": coupling, "first_update": start, "last_update": start + duration - 1})
+        start += duration
+    if start > steps:
+        raise ValueError("the coupling ramp must leave at least one update at the canonical target")
+    segments.append({"u_phys_over_t": target, "first_update": start, "last_update": steps})
+    couplings = [segment["u_phys_over_t"] for segment in segments]
+    direction = 1 if couplings[0] < target else -1
+    if any(direction * (right - left) <= 0 for left, right in zip(couplings, couplings[1:])):
+        raise ValueError("ramp couplings must move strictly in one direction toward the canonical target")
+    return segments
+
+
 def prepare(args):
     if args.width <= 0 or (args.arch in ATTENTION and args.width % 4):
         raise ValueError("width must be positive and divisible by four for attention models")
@@ -68,11 +92,37 @@ def prepare(args):
         raise ValueError("steps, walkers, sample steps, checkpoint interval, threads and chunk size must be positive")
     if args.burn_in < 0 or not math.isfinite(args.lr) or args.lr <= 0:
         raise ValueError("burn-in must be nonnegative and learning rate finite and positive")
+    initial_burn_in = getattr(args, "initial_burn_in", 0)
+    if initial_burn_in < 0:
+        raise ValueError("initial burn-in must be nonnegative")
+    init_checkpoint = getattr(args, "init_checkpoint", None)
+    if init_checkpoint is not None and not init_checkpoint.is_file():
+        raise ValueError("initial checkpoint must name an existing large_vmc checkpoint file")
+    coupling = PHASES[args.phase]
+    ramp = getattr(args, "coupling_ramp", None)
+    ramp_burn_in = getattr(args, "ramp_burn_in", None)
+    if ramp:
+        if init_checkpoint is None or ramp_burn_in is None or ramp_burn_in <= 0:
+            raise ValueError("a coupling ramp requires --init-checkpoint and an explicit positive --ramp-burn-in")
+        ramp = coupling_schedule(ramp, args.steps, coupling)
+    elif ramp_burn_in is not None:
+        raise ValueError("--ramp-burn-in requires --coupling-ramp")
+    fraction = args.nonlocal_transfer_fraction
+    if fraction is not None and not 0 < fraction <= 1:
+        raise ValueError("nonlocal transfer fraction must be in (0, 1]")
     if not math.isfinite(args.sr_lambda) or args.sr_lambda <= 0 or min(args.sr_jacobian_chunk, args.sr_workspace_mib) <= 0:
         raise ValueError("SR lambda must be finite and positive, with positive Jacobian chunk and workspace limit")
+    spring_momentum = getattr(args, "spring_momentum", None)
+    spring_step_cap = getattr(args, "spring_step_cap", None)
+    if args.optimizer == "spring":
+        if (spring_momentum is None or not 0 <= spring_momentum < 1 or spring_step_cap is None
+                or not math.isfinite(spring_step_cap) or spring_step_cap <= 0):
+            raise ValueError("SPRING requires --spring-momentum in [0, 1) and a finite positive --spring-step-cap")
+    elif spring_momentum is not None or spring_step_cap is not None:
+        raise ValueError("SPRING options require --optimizer spring")
     scheduled_damping = args.sr_lambda_final is not None or args.sr_lambda_decay_after is not None
     if scheduled_damping and (
-        args.optimizer != "sr" or args.sr_lambda_final is None or args.sr_lambda_decay_after is None
+        args.optimizer not in ("sr", "spring") or args.sr_lambda_final is None or args.sr_lambda_decay_after is None
         or not math.isfinite(args.sr_lambda_final) or not 0 < args.sr_lambda_final < args.sr_lambda
         or not 1 <= args.sr_lambda_decay_after < args.steps
     ):
@@ -84,12 +134,15 @@ def prepare(args):
         raise ValueError("choose a new output directory")
     reports = [qualification(path, length, args.arch) for path, length in ((args.screen_l8, 8), (args.screen_l10, 10))]
     config = vars(args).copy()
-    for key in ("dry_run", "screen_l8", "screen_l10", "mix_nonlocal"):
+    config.pop("spring_momentum", None)
+    config.pop("spring_step_cap", None)
+    for key in ("dry_run", "screen_l8", "screen_l10", "nonlocal_transfer_fraction"):
         config.pop(key)
+    for key in ("initial_burn_in", "init_checkpoint", "coupling_ramp", "ramp_burn_in"):
+        config.pop(key, None)
     if not scheduled_damping:
         config.pop("sr_lambda_final")
         config.pop("sr_lambda_decay_after")
-    coupling = PHASES[args.phase]
     config.update(output=str(args.output.resolve()), nmax=NMAX, particles=args.length, t=1.0, mu=0.0,
                   boundary="periodic", pbc=True, u_phys_over_t=coupling, legacy_u_code=coupling / 2,
                   sampler_seed=sampler_seed)
@@ -107,15 +160,31 @@ def prepare(args):
         "initialization": "Fresh seeded ED model constructor at target L. Original initializers and tensor shapes. No rescaling or checkpoint transfer.",
         "capacity": "Explicit width at each L. Parameter count follows the unchanged architecture at that L.",
     }
-    if args.mix_nonlocal:
-        config["nonlocal_transfer_fraction"] = NONLOCAL_TRANSFER_FRACTION
+    if init_checkpoint is not None:
+        config["init_checkpoint"] = str(init_checkpoint.resolve())
+        planned["initialization"] = "Weight-only large_vmc checkpoint transfer with fresh seeded walkers and optimizer state."
+        planned["initial_checkpoint_metadata_validated_at_runtime"] = True
+    if initial_burn_in:
+        config["initial_burn_in"] = initial_burn_in
+        planned["sampler_policy"]["initial_extra_burn_in"] = initial_burn_in
+        planned["initial_burn_in_proposals"] = args.walkers * initial_burn_in
+        planned["initial_burn_in_forward_amplitude_rows"] = args.walkers + planned["initial_burn_in_proposals"]
+    if ramp:
+        config.update(coupling_ramp=ramp, ramp_burn_in=ramp_burn_in)
+        planned["sampler_policy"]["burn_in_after_each_coupling_jump"] = ramp_burn_in
+        planned["ramp_burn_in_proposals"] = len(ramp) * args.walkers * ramp_burn_in
+        planned["ramp_burn_in_forward_amplitude_rows"] = len(ramp) * args.walkers * (1 + ramp_burn_in)
+    if fraction is not None:
+        config["nonlocal_transfer_fraction"] = fraction
         planned["sampler_policy"]["proposal"] = (
-            "75% legacy nearest-neighbor hops and 25% uniform ordered distinct-site transfers. "
+            f"{1 - fraction:.6g} probability of a legacy nearest-neighbor hop and "
+            f"{fraction:.6g} probability of a uniform ordered distinct-site transfer. "
             "Invalid transfers are self moves."
         )
-    if args.optimizer == "sr":
+    if args.optimizer in ("sr", "spring"):
         planned["sr"] = sr_workload(args.walkers * args.sample_steps, parameters,
-                                    args.sr_jacobian_chunk, args.sr_workspace_mib)
+                                    args.sr_jacobian_chunk, args.sr_workspace_mib,
+                                    spring_momentum=spring_momentum)
         planned["sr_step_policy"] = "Fixed learning rate and ridge. Direct update without clipping or retries. Numerical failure stops the run."
         if scheduled_damping:
             planned["sr_step_policy"] = (
@@ -126,6 +195,12 @@ def prepare(args):
                 "initial": args.sr_lambda, "hold_through_update": args.sr_lambda_decay_after,
                 "final": args.sr_lambda_final, "final_update": args.steps,
             }
+        if args.optimizer == "spring":
+            config.update(spring_momentum=spring_momentum, spring_step_cap=spring_step_cap)
+            planned["sr_step_policy"] = (
+                "Project the decayed previous uncapped direction into the centered ridge system and cap the "
+                "Euclidean update norm. Start with a zero prior. Numerical failure stops the run."
+            )
     return config, reports, planned
 
 
@@ -140,12 +215,21 @@ def run(args):
         os.environ[key] = str(args.threads)
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
-    from vmc_train_fit import train
+    from vmc_train_fit import load_initial_checkpoint, train
 
     provenance = source_provenance()
+    initial_weights = None
+    if "init_checkpoint" in config:
+        load_started = time.perf_counter()
+        initial_weights, initialization = load_initial_checkpoint(config)
+        load_seconds = time.perf_counter() - load_started
+        config["init_checkpoint_sha256"] = initialization["sha256"]
+        if "coupling_ramp" in config:
+            config["ramp_source_u_phys_over_t"] = initialization["source"]["u_phys_over_t"]
+        provenance["initial_checkpoint"] = initialization
     paths = ["ScalingStudy/1D/vmc_train.py", "ScalingStudy/1D/vmc_train_fit.py", "ScalingStudy/1D/vmc_sr.py",
              "pythonTest/vmc_utils.py", "pythonTest/vmc_utils_gpu.py"]
-    if args.mix_nonlocal:
+    if "nonlocal_transfer_fraction" in config:
         paths.append("ScalingStudy/1D/vmc_proposals.py")
     for path in paths:
         provenance["source_sha256"][path] = hashlib.sha256((REPO / path).read_bytes()).hexdigest()
@@ -154,7 +238,9 @@ def run(args):
     metadata = {"schema_version": 1, "config": config, "qualification": reports, "planned": planned,
                 "provenance": provenance}
     (output / "config.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n")
-    result = train(config, output, planned["parameter_count"])
+    result = train(config, output, planned["parameter_count"], initial_weights=initial_weights)
+    if initial_weights is not None:
+        result["timing"]["init_checkpoint_load_seconds"] = load_seconds
     result.update(metadata)
     partial = output / "result.json.tmp"
     partial.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
@@ -170,21 +256,35 @@ def main():
     parser.add_argument("--length", choices=LENGTHS, type=int, required=True)
     parser.add_argument("--phase", choices=PHASES, required=True)
     parser.add_argument("--width", type=int, required=True, help="original constructor width or RBM hidden-unit count")
-    parser.add_argument("--seed", type=int, required=True, help="fresh weight initialization seed")
+    parser.add_argument("--seed", type=int, required=True, help="run seed, also the seed for fresh model weights")
+    parser.add_argument("--init-checkpoint", type=Path,
+                        help="transfer weights from a compatible large_vmc checkpoint, including from another phase")
+    parser.add_argument("--coupling-ramp", nargs="+", metavar="U:updates",
+                        help="intermediate physical couplings before the remaining updates at the target phase")
+    parser.add_argument("--ramp-burn-in", type=int, metavar="N",
+                        help="extra discarded proposals per walker after each coupling jump")
     parser.add_argument("--sampler-seed", type=int, help="defaults to the initialization seed plus one modulo 2**32")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--steps", type=int, required=True, help="number of optimizer updates")
-    parser.add_argument("--optimizer", choices=("adam", "sr"), default="adam")
+    parser.add_argument("--optimizer", choices=("adam", "sr", "spring"), default="adam")
+    parser.add_argument("--spring-momentum", type=float, help="decay of the previous uncapped SPRING direction")
+    parser.add_argument("--spring-step-cap", type=float, help="maximum Euclidean parameter displacement per update")
     parser.add_argument("--sr-lambda", type=float, default=1e-3, help="initial or fixed positive ridge in the centered SR system")
     parser.add_argument("--sr-lambda-final", type=float, help="optional positive damping at the final SR update")
     parser.add_argument("--sr-lambda-decay-after", type=int, help="last update at the initial damping before log-linear decay")
     parser.add_argument("--sr-jacobian-chunk", type=int, default=32, help="maximum SR Jacobian rows per autodiff batch")
     parser.add_argument("--sr-workspace-mib", type=int, default=4096, help="cap on estimated dense SR workspace")
     parser.add_argument("--walkers", type=int, default=64)
+    parser.add_argument("--initial-burn-in", type=int, default=0,
+                        help="extra discarded proposals per walker before the first update")
     parser.add_argument("--burn-in", type=int, default=32, help="discarded proposals per walker per update")
     parser.add_argument("--sample-steps", type=int, default=8, help="retained configurations per walker per update")
-    parser.add_argument("--mix-nonlocal", action="store_true",
-                        help="mix 25%% uniform distinct-site transfers into the study training proposals")
+    mixture = parser.add_mutually_exclusive_group()
+    mixture.add_argument("--mix-nonlocal", dest="nonlocal_transfer_fraction", action="store_const",
+                         const=NONLOCAL_TRANSFER_FRACTION,
+                         help="mix 25%% uniform distinct-site transfers into the study training proposals")
+    mixture.add_argument("--nonlocal-transfer-fraction", type=float,
+                         help="probability of a uniform distinct-site transfer, in (0, 1]")
     parser.add_argument("--checkpoint-every", type=int, default=25, help="write checkpoints every this many updates")
     parser.add_argument("--output", type=Path, required=True, help="new output directory on Lustre")
     parser.add_argument("--dry-run", action="store_true")

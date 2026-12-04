@@ -3,10 +3,12 @@
 
 Use train --dry-run or score --dry-run for login-node validation. Scoring
 loads checkpoints from this bridge or the companion exact-fidelity pilot.
+Training can initialize both energy arms from a supervised ED checkpoint.
 """
 
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import math
 import os
@@ -41,6 +43,41 @@ def model_config(settings):
     return config
 
 
+def load_initial_checkpoint(path, config, torch):
+    """Load the supervised ED artifact and validate its training metadata."""
+    contents = Path(path).read_bytes()
+    checkpoint = torch.load(BytesIO(contents), map_location="cpu", weights_only=True)
+
+    if not isinstance(checkpoint, dict):
+        raise ValueError("initial checkpoint must be a supervised ED best.pt artifact")
+    source = checkpoint.get("config")
+    best = checkpoint.get("best")
+    if not all(isinstance(field, dict) for field in (source, best, checkpoint.get("state_dict"))):
+        raise ValueError("initial checkpoint requires supervised ED config, best and state_dict records")
+    if type(best.get("step")) is not int or best["step"] < 0:
+        raise ValueError("initial checkpoint has an invalid supervised step")
+    infidelity = best.get("infidelity")
+    if type(infidelity) not in (int, float) or not 0 <= infidelity <= 1:
+        raise ValueError("initial checkpoint has an invalid supervised infidelity")
+
+    settings = model_config(source)
+    for key in ("length", "phase", "nmax", "arch", "width"):
+        if settings[key] != config[key]:
+            raise ValueError(f"initial checkpoint {key}={settings[key]!r} disagrees with requested {config[key]!r}")
+    # Legacy supervised checkpoints encode these settings implicitly.
+    coupling = PHASES[config["phase"]]
+    length = config["length"]
+    physics = {"particles": length, "Ntot": length, "pbc": True, "boundary": "periodic",
+               "t": 1.0, "mu": 0.0, "u_phys_over_t": coupling, "legacy_u_code": coupling / 2}
+    for key, expected in physics.items():
+        if key in source and source[key] != expected:
+            raise ValueError(f"initial checkpoint {key}={source[key]!r} disagrees with expected {expected!r}")
+    return checkpoint, {
+        "path": path, "sha256": hashlib.sha256(contents).hexdigest(), "model_config": settings,
+        "supervised_step": best["step"], "supervised_infidelity": infidelity,
+    }
+
+
 def prepare(args):
     config = vars(args).copy()
     config.pop("dry_run")
@@ -55,23 +92,39 @@ def prepare(args):
         config["checkpoint"] = str(args.checkpoint.resolve())
         return config, {"checkpoint_metadata_validated_at_runtime": True}
 
+    init_checkpoint = config.pop("init_checkpoint", None)
+    if init_checkpoint is not None:
+        if not init_checkpoint.is_file():
+            raise ValueError("initial checkpoint path must name an existing file")
+        config["init_checkpoint"] = str(init_checkpoint.resolve())
     config["nmax"] = NMAX
     settings = model_config(config)
     if not math.isfinite(args.lr) or args.lr <= 0:
         raise ValueError("learning rate must be finite and positive")
     if min(args.steps, args.walkers, args.sample_steps, args.score_every) <= 0 or args.burn_in < 0:
         raise ValueError("steps, walkers, sample steps and score interval must be positive and burn-in nonnegative")
+    initial_burn_in = config.pop("initial_burn_in", 0)
+    if initial_burn_in < 0:
+        raise ValueError("initial burn-in must be nonnegative")
+    if initial_burn_in:
+        config["initial_burn_in"] = initial_burn_in
     sampler_seed = args.sampler_seed if args.sampler_seed is not None else (args.seed + 1) % 2**32
     if not 0 <= sampler_seed < 2**32:
         raise ValueError("sampler seed must be in [0, 2**32)")
     config["sampler_seed"] = sampler_seed
-    return config, {
+    planned = {
         "dimension": sector_dimension(args.length, NMAX),
         "parameters": model_cost(settings["arch"], args.length, NMAX, args.width)[0],
         "u_phys_over_t": PHASES[args.phase], "legacy_u_code": PHASES[args.phase] / 2,
         "proposals": args.steps * args.walkers * (args.burn_in + args.sample_steps),
         "retained_samples": args.steps * args.walkers * args.sample_steps,
     }
+    if init_checkpoint is not None:
+        planned["initial_checkpoint_metadata_validated_at_runtime"] = True
+    if initial_burn_in:
+        planned["initial_burn_in_proposals"] = initial_burn_in * args.walkers
+        planned["proposals"] += planned["initial_burn_in_proposals"]
+    return config, planned
 
 
 def run(args):
@@ -89,10 +142,13 @@ def run(args):
     from bridge_fit import run_bridge
 
     checkpoint = None
+    initialization = None
     settings = config
     if args.command == "score":
         checkpoint = torch.load(config["checkpoint"], map_location="cpu", weights_only=True)
         settings = model_config(checkpoint["config"])
+    elif "init_checkpoint" in config:
+        checkpoint, initialization = load_initial_checkpoint(config["init_checkpoint"], config, torch)
 
     output = Path(config["output"])
     output.mkdir(parents=True, exist_ok=False)
@@ -100,6 +156,8 @@ def run(args):
     for path in ("ScalingStudy/1D/ed_vmc_bridge.py", "ScalingStudy/1D/bridge_fit.py",
                  "pythonTest/vmc_utils.py", "pythonTest/vmc_utils_gpu.py"):
         provenance["source_sha256"][path] = hashlib.sha256((REPO / path).read_bytes()).hexdigest()
+    if initialization is not None:
+        provenance["initial_checkpoint"] = initialization
     (output / "config.json").write_text(json.dumps({"config": config, "provenance": provenance}, indent=2) + "\n")
     result = run_bridge(config, settings, checkpoint, output)
     result.update(schema_version=1, config=config, provenance=provenance)
@@ -117,11 +175,14 @@ def main():
     train.add_argument("--phase", choices=PHASES, required=True)
     train.add_argument("--arch", choices=SCREEN_MODELS, required=True)
     train.add_argument("--width", type=int, required=True)
-    train.add_argument("--seed", type=int, required=True, help="reuse the ED trial's initialization seed")
+    train.add_argument("--seed", type=int, required=True, help="bridge run seed, also the random initialization seed")
+    train.add_argument("--init-checkpoint", type=Path, help="initialize from a supervised ED best.pt checkpoint")
     train.add_argument("--sampler-seed", type=int, help="defaults to the initialization seed plus one modulo 2**32")
     train.add_argument("--lr", type=float, default=1e-3)
     train.add_argument("--steps", type=int, required=True, help="Adam updates per arm")
     train.add_argument("--walkers", type=int, default=16)
+    train.add_argument("--initial-burn-in", type=int, default=0,
+                       help="extra discarded proposals per walker before the first update")
     train.add_argument("--burn-in", type=int, default=8, help="discarded proposals per walker per update")
     train.add_argument("--sample-steps", type=int, default=8, help="retained configurations per walker per update")
     train.add_argument("--score-every", type=int, default=10, help="checkpoint interval in updates")
