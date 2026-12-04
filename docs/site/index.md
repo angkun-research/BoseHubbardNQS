@@ -18,6 +18,7 @@ existing 2D training and measurement workflows.
 ## Choose a starting point
 
 - [Install and run a small example](getting-started.md).
+- [Run the Julia sampling and integration scripts](examples.md).
 - [Choose a 1D ansatz, train it in Python, and load it in Julia](model-1d.md).
 - [Choose a 2D ansatz, train it in Python, and load it in Julia](model-2d.md).
 - [Train and measure a state in Python](python.md).

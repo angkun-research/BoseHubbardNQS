@@ -1,29 +1,40 @@
 # From the repository root: ./julia-local example/cached_batched_sampling.jl
 # Optional arguments are max_entries (0 disables reuse across steps) and a checkpoint path.
 #
-# Cache strategy
+# Cache strategy (CLOCK)
 # Julia maps each occupation tuple to its log amplitude for a fixed eight-site,
-# Nmax=4 model. Changing the weights invalidates the stored values. The recent
-# and previous dictionaries share one cap, max_entries.
+# Nmax=4 model. Changing the weights invalidates the stored values. A dictionary
+# maps keys to slots in a circular buffer of at most max_entries entries.
 #
 # Each Metropolis step
-# 1. Skip blocked hops. Look up valid proposals in recent, then previous.
-#    Use hits directly as proposal log amplitudes.
+# 1. Skip blocked hops. Use cache hits directly as proposal log amplitudes.
 # 2. Send distinct misses to PyTorch in one nn_values call and share each result
 #    among its walkers. chunk_size caps misses per forward pass. With no misses,
 #    the step stays in Julia.
-# 3. Once every valid walker has its value, promote previous hits if recent has
-#    room, then insert the newly evaluated misses into recent.
+# 3. Once every valid walker has its value, mark all hit slots as reused, then
+#    insert the newly evaluated misses with their reuse bits clear.
 #
-# Before inserting, rotate if recent holds half the cap (rounded up) or the
-# total is at the cap. Drop previous, move recent into its place, and start
-# recent with the new entry. A one-entry cache replaces its sole entry directly.
+# Fill unused slots on demand. When full, the eviction pointer clears the reuse
+# bit at each marked slot it passes, giving that entry a second chance. It
+# replaces the first unmarked entry and advances to the next slot.
 #
-# Example with max_entries = 4
-#   recent = {A}, previous = {B, D}, and walkers propose [B, C, C].
-#   B is a hit, and both C proposals share one evaluation. Promote B first.
-#   Inserting C rotates the cache, giving recent = {C}, previous = {A, B}.
-#   D is evicted, and B survives because it was promoted before the insertion.
+# Example with max_entries = 3
+# Slot numbers stay fixed. The hand points to the next slot to inspect when
+# the cache is full. It follows 1 -> 2 -> 3 -> 1. A * marks a reused entry.
+#
+#   Event           Slots after event  Hand  What happened
+#   Fill A, B, C     [A,  B,  C ]         1    New entries start unmarked.
+#   Hit A            [A*, B,  C ]         1    Mark A. The hand stays put.
+#   Insert D         [A,  D,  C ]         3    Clear A's mark, skip A, replace B.
+#   Hit D            [A,  D*, C ]         3    Mark D. The hand stays put.
+#   Insert E         [A,  D*, E ]         1    Replace C and wrap to slot 1.
+#   Insert F         [F,  D*, E ]         2    Replace A, now unmarked.
+#   Insert G         [F,  D,  G ]         1    Clear D's mark, skip D, replace E.
+#   Hit F, D, G      [F*, D*, G*]         1    Mark every slot.
+#   Insert H         [H,  D,  G ]         2    Clear all marks in one lap, replace F.
+#
+# A second chance lasts one pass of the hand. A survived the insertion of D,
+# then F replaced it when the hand came back and A's bit was still clear.
 #
 # Reuse the basic sampler's imports and Metropolis updates.
 include("batched_sampling.jl")
@@ -31,46 +42,46 @@ include("batched_sampling.jl")
 # A tuple key keeps its occupation values when the proposal matrix is reused.
 const ConfigurationKey = NTuple{DEMO_N_SITES,Int}
 
-# The two generations share one entry limit. recent holds entries added or
-# promoted since the last rotation. previous holds the prior generation.
-mutable struct LogAmplitudeCache
-    recent::Dict{ConfigurationKey,Float64}
-    previous::Dict{ConfigurationKey,Float64}
+# Slot arrays grow together until full, then the pointer reuses slots in place.
+# K is the key type, so larger systems can use packed keys with the same policy.
+mutable struct LogAmplitudeCache{K}
+    slot_of::Dict{K,Int}  # Find the slot for a configuration key.
+    keys::Vector{K}      # Find the old key when replacing a slot.
+    values::Vector{Float64}
+    reused::BitVector    # One bit per slot, set on a hit.
+    hand::Int            # Next slot to consider for eviction.
     max_entries::Int
     evictions::Int
 end
 
-function LogAmplitudeCache(max_entries)
+function LogAmplitudeCache(::Type{K}, max_entries) where {K}
     max_entries >= 0 || throw(ArgumentError("max_entries must be nonnegative"))
-    return LogAmplitudeCache(Dict{ConfigurationKey,Float64}(),
-                             Dict{ConfigurationKey,Float64}(), max_entries, 0)
+    return LogAmplitudeCache(Dict{K,Int}(), K[], Float64[], falses(0), 1, max_entries, 0)
 end
 
-# An older hit survives the next rotation if it fits in recent.
-function promote_hit!(cache, key)
-    length(cache.recent) < cld(cache.max_entries, 2) || return
-    value = pop!(cache.previous, key, nothing)
-    value === nothing || (cache.recent[key] = value)
-    return nothing
-end
-
-# Store a distinct miss. Only these inserts can trigger eviction.
+# Store a distinct miss, replacing exactly one entry only when full.
 function store_miss!(cache, key, log_amplitude)
-    cache.max_entries == 0 && return
-    # Make room for a new key when recent reaches half the cap (rounded up)
-    # or both generations together reach the cap.
-    if cache.max_entries == 1
-        # A one-entry cache replaces its current entry directly.
-        cache.evictions += length(cache.recent)
-        empty!(cache.recent)
-    elseif length(cache.recent) == cld(cache.max_entries, 2) ||
-           length(cache.recent) + length(cache.previous) == cache.max_entries
-        cache.evictions += length(cache.previous)
-        empty!(cache.previous)
-        # The former recent dictionary becomes previous. Reuse the emptied one.
-        cache.recent, cache.previous = cache.previous, cache.recent
+    cache.max_entries == 0 && return nothing
+    if length(cache.keys) < cache.max_entries
+        push!(cache.keys, key)
+        push!(cache.values, log_amplitude)
+        push!(cache.reused, false)
+        cache.slot_of[key] = length(cache.keys)
+        return nothing
     end
-    cache.recent[key] = log_amplitude
+
+    # A full lap clears every mark, so the scan always finds an unmarked slot.
+    while cache.reused[cache.hand]
+        cache.reused[cache.hand] = false
+        cache.hand = mod1(cache.hand + 1, cache.max_entries)
+    end
+    slot = cache.hand
+    delete!(cache.slot_of, cache.keys[slot])
+    cache.keys[slot] = key
+    cache.values[slot] = log_amplitude
+    cache.slot_of[key] = slot
+    cache.hand = mod1(slot + 1, cache.max_entries)
+    cache.evictions += 1
     return nothing
 end
 
@@ -84,7 +95,7 @@ function proposal_buffers(configurations)
         miss_columns=Dict{ConfigurationKey,Int}(),
         walker_miss_columns=zeros(Int, n_walkers),
         miss_configurations=similar(configurations),
-        older_hits=ConfigurationKey[],
+        hit_slots=Int[],
     )
 end
 
@@ -93,26 +104,20 @@ function cached_log_amplitudes!(evaluate, output, configurations, valid_moves, c
     size(configurations, 1) == DEMO_N_SITES || throw(DimensionMismatch("Expected $DEMO_N_SITES sites"))
     empty!(batch.miss_keys)
     empty!(batch.miss_columns)
-    empty!(batch.older_hits)
+    empty!(batch.hit_slots)
     fill!(batch.walker_miss_columns, 0)
     hits = valid_proposals = 0
 
-    # 1. Fill hits directly. Only misses need a column in the PyTorch batch.
+    # 1. Read cache hits without changing the cache. Pack only misses for PyTorch.
     for walker in eachindex(valid_moves)
         valid_moves[walker] || continue  # The acceptance step skips blocked hops.
         valid_proposals += 1
         key = ntuple(site -> configurations[site, walker], Val(DEMO_N_SITES))
         if cache.max_entries > 0
-            value = get(cache.recent, key, nothing)
-            if value === nothing
-                value = get(cache.previous, key, nothing)
-                if value !== nothing
-                    # Defer promotion until every walker has its result.
-                    push!(batch.older_hits, key)
-                end
-            end
-            if value !== nothing
-                output[walker] = value
+            slot = get(cache.slot_of, key, 0)
+            if slot != 0
+                output[walker] = cache.values[slot]
+                push!(batch.hit_slots, slot)
                 hits += 1
                 continue
             end
@@ -141,9 +146,9 @@ function cached_log_amplitudes!(evaluate, output, configurations, valid_moves, c
         end
     end
 
-    # 3. Promote older hits before new entries can rotate the cache.
-    for key in batch.older_hits
-        promote_hit!(cache, key)
+    # 3. Mark hits before insertions can replace the entries in those slots.
+    for slot in batch.hit_slots
+        cache.reused[slot] = true
     end
     if cache.max_entries > 0 && miss_values !== nothing
         for (key, value) in zip(batch.miss_keys, miss_values)
@@ -165,7 +170,7 @@ function sample_cached_walkers(model; max_entries=1024, n_walkers=32, n_steps=10
     chunk_size > 0 || throw(ArgumentError("chunk_size must be positive"))
     n_sites, nmax = DEMO_N_SITES, DEMO_NMAX
     rng = Xoshiro(seed)
-    cache = LogAmplitudeCache(max_entries)
+    cache = LogAmplitudeCache(ConfigurationKey, max_entries)
     evaluate(configs) = nn_values(model, configs; nmax=nmax, chunk_size=chunk_size)
 
     # Each column is one walker. logpsi holds the walkers' current log amplitudes.
@@ -196,8 +201,8 @@ function sample_cached_walkers(model; max_entries=1024, n_walkers=32, n_steps=10
     end
 
     @assert all(sum(configurations; dims=1) .== n_sites)
-    cache_entries = length(cache.recent) + length(cache.previous)
-    @assert cache_entries <= max_entries
+    cache_entries = length(cache.keys)
+    @assert cache_entries == min(max_entries, initial.evaluated + evaluated)
     return (; configurations, logpsi, accepted, attempts=n_steps * n_walkers,
             initial_evaluated=initial.evaluated, valid_proposals, hits, duplicate_misses,
             evaluated, inference_calls, forward_passes, cache_entries, evictions=cache.evictions)
