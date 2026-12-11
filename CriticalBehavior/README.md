@@ -1,12 +1,17 @@
-# BKT transition of the unit-filled 1D Bose–Hubbard model
+# Bose–Hubbard critical behavior
 
-For the zero-temperature square lattice with periodic boundaries, see the [2D study](2D/README.md) and its [numerical results through $\chi=1024$](2D/RESULTS.md).
+The studies locate the zero-temperature superfluid–Mott transition at unit
+filling. Both use the onsite term $U_{\rm phys}n(n-1)/2$ with nearest-neighbor
+hopping $t=1$ and an inclusive occupation cutoff. The legacy 1D examples take
+`U_code = U_phys / 2`.
 
-We study the zero-temperature chain at fixed $N=L$ with nearest-neighbor hopping $t=1$. This directory uses `U_phys` for the coefficient in the conventional onsite term $U_{\rm phys}n(n-1)/2$. The original 1D Python and Julia examples use `U_code = U_phys / 2`. The occupation cutoff `nmax` is inclusive.
+| Geometry | Results and reproduction |
+| --- | --- |
+| 1D chain, BKT transition | [Numerical results](RESULTS.md) · [Replay the analysis](#reproduce-the-analysis) |
+| Periodic 2D square lattice, 3D XY transition | [Numerical results](2D/RESULTS.md) · [Replay the analysis](2D/README.md#reproduce-the-analysis) |
 
-See [RESULTS.md](RESULTS.md) for the numerical findings and verification.
-The [1D scaling pilot](../ScalingStudy/1D/README.md) uses these references
-to compare MPS bond caps and neural VMC accuracy across the three phases.
+[Website summary](../docs/site/critical-behavior.md) ·
+[1D MPS and NQS capacity scaling](../ScalingStudy/1D/README.md)
 
 ## Folder layout
 
@@ -20,7 +25,7 @@ to compare MPS bond caps and neural VMC accuracy across the three phases.
 | [`results/`](results/) | Archived measurements, fit results, and CSV data |
 | [`2D/`](2D/) | Periodic square-lattice DMRG, scaling analysis, and replay archive |
 
-## Methods
+## 1D methods
 
 - `analysis/reproduce.py` reads the published periodic DMRG block variances of Thamm et al. at `nmax=6`. It fits $K(L)$ from the slope of variance versus $\pi^{-2}\log[\sin(\pi\ell/L)]$ near half the ring, solves the RG flow equation for its invariant $\zeta$ between two sizes, and interpolates to $\zeta=1$. Varying the size pair, subsystem window and coupling window measures analysis sensitivity. The primary fit uses sizes 96 and 128 and a local linear interpolation over `U_phys = 3.270–3.300`. The paper uses a Bayesian interpolation for its final quoted uncertainty. [Paper](https://doi.org/10.1103/4xdz-5vq7) · [Data and analysis](https://github.com/DelMaestroGroup/papers-code-BKTFlowBoseHubbard/tree/009358b5c115ff2ec7bc6e89245ae7ddd2db7e78)
 - `src/dmrg.jl` uses Julia ITensors and ITensorMPS with exact particle-number conservation. The periodic ring gives the RG and one-body correlation measurements. The open chain gives $\Delta_c(L)=E_0(N+1)+E_0(N-1)-2E_0(N)$. The manifests in [`sweeps/`](sweeps/) include `rings.tsv`, `chains.tsv`, `cutoffs.tsv`, and `cutoff-matched.tsv`. They specify length, `U_phys`, occupation cutoff, boundary, maximum bond dimension and measurement. Independent runs vary cutoff and bond dimension at selected couplings. [ITensor DMRG](https://docs.itensor.org/ITensorMPS/dev/DMRG.html) · [Bose–Hubbard charge-gap scaling](https://arxiv.org/abs/1212.2219)

@@ -4,7 +4,9 @@ The model is at zero temperature with one boson per site on a square lattice per
 
 ## Critical coupling and exponents
 
-The largest calculation uses a $6\times6$ torus and bond dimension $\chi=1024$. The numerical column reports finite-size estimates.
+The largest calculation uses a $6\times6$ torus and bond dimension $\chi=1024$.
+Here $L$ denotes the linear size of an $L\times L$ torus. The numerical
+column reports finite-size estimates.
 
 | Quantity | Our numerical result | Published benchmark |
 | --- | --- | --- |
@@ -24,9 +26,9 @@ Following the published QMC procedure, we fit straight lines to $L\Delta_c/t$ ve
 
 | Pair of torus sizes | Crossing $U^*/t$ | Slope-based $\nu_{\rm eff}$ |
 | --- | ---: | ---: |
-| $L=4,5$ | 16.893 | 0.766 |
-| $L=4,6$ | 16.861 | 0.745 |
-| $L=5,6$ | 16.833 | 0.721 |
+| $4\times4$, $5\times5$ | 16.893 | 0.766 |
+| $4\times4$, $6\times6$ | 16.861 | 0.745 |
+| $5\times5$, $6\times6$ | 16.833 | 0.721 |
 
 Dropping the largest interaction from the common fit gives $U^*/t=16.856$. The coarse-grid baseline gave $16.841$ for the $L=4,5$ crossing and $16.889$ for a common fit over $L=3,4,5$. The narrower baseline window yielded no bracketed common-fit crossing. The drift across size pairs and the pilot observable dependence limit the precision of a thermodynamic coupling estimate. [Baseline figure](results/gap-scaling-baseline.pdf) · [Baseline analysis](results/gap-scaling-baseline.json)
 

@@ -127,6 +127,15 @@ def prepare(args):
         or not 1 <= args.sr_lambda_decay_after < args.steps
     ):
         raise ValueError("SR decay requires a smaller positive final lambda and a hold strictly inside the update budget")
+    lr_final = getattr(args, "lr_final", None)
+    lr_decay_after = getattr(args, "lr_decay_after", None)
+    scheduled_lr = lr_final is not None or lr_decay_after is not None
+    if scheduled_lr and (
+        args.optimizer != "sr" or lr_final is None or lr_decay_after is None
+        or not math.isfinite(lr_final) or not 0 < lr_final < args.lr
+        or not 1 <= lr_decay_after < args.steps
+    ):
+        raise ValueError("LR decay requires direct SR, a smaller positive final LR, and a hold strictly inside the update budget")
     sampler_seed = args.sampler_seed if args.sampler_seed is not None else (args.seed + 1) % 2**32
     if not 0 <= args.seed < 2**32 or not 0 <= sampler_seed < 2**32 or sampler_seed == args.seed:
         raise ValueError("initialization and sampler seeds must be distinct integers in [0, 2**32)")
@@ -136,6 +145,8 @@ def prepare(args):
     config = vars(args).copy()
     config.pop("spring_momentum", None)
     config.pop("spring_step_cap", None)
+    config.pop("lr_final", None)
+    config.pop("lr_decay_after", None)
     for key in ("dry_run", "screen_l8", "screen_l10", "nonlocal_transfer_fraction"):
         config.pop(key)
     for key in ("initial_burn_in", "init_checkpoint", "coupling_ramp", "ramp_burn_in"):
@@ -194,6 +205,18 @@ def prepare(args):
                 "rule": "log-linear after the hold",
                 "initial": args.sr_lambda, "hold_through_update": args.sr_lambda_decay_after,
                 "final": args.sr_lambda_final, "final_update": args.steps,
+            }
+        if scheduled_lr:
+            config.update(lr_final=lr_final, lr_decay_after=lr_decay_after)
+            ridge_policy = "scheduled ridge" if scheduled_damping else "fixed ridge"
+            planned["sr_step_policy"] = (
+                f"Scheduled learning rate and {ridge_policy}. Direct update without clipping or retries. "
+                "Numerical failure stops the run."
+            )
+            planned["sr_lr_schedule"] = {
+                "rule": "log-linear after the hold",
+                "initial": args.lr, "hold_through_update": lr_decay_after,
+                "final": lr_final, "final_update": args.steps,
             }
         if args.optimizer == "spring":
             config.update(spring_momentum=spring_momentum, spring_step_cap=spring_step_cap)
@@ -265,6 +288,8 @@ def main():
                         help="extra discarded proposals per walker after each coupling jump")
     parser.add_argument("--sampler-seed", type=int, help="defaults to the initialization seed plus one modulo 2**32")
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--lr-final", type=float, help="optional final step size for direct SR")
+    parser.add_argument("--lr-decay-after", type=int, help="last update at the initial direct-SR step size")
     parser.add_argument("--steps", type=int, required=True, help="number of optimizer updates")
     parser.add_argument("--optimizer", choices=("adam", "sr", "spring"), default="adam")
     parser.add_argument("--spring-momentum", type=float, help="decay of the previous uncapped SPRING direction")

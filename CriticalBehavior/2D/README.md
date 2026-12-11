@@ -7,7 +7,9 @@ H=-t\sum_{\langle ij\rangle}(b_i^\dagger b_j+b_j^\dagger b_i)
 $$
 The interaction $U$ and inclusive cutoff `nmax` follow [the established 2D ED model](../../pythonTest/2D/exact_diagonalization.py). The $L=2$ bond convention in that model gives only two neighbors per site, so the finite-size series begins at $L=3$.
 
-The [numerical results](RESULTS.md) compare the DMRG estimates through $\chi=1024$ with the published benchmarks and include the pilot and exact-diagonalization checks. The [charge-gap scaling method](GAP-SCALING.md) describes the fits. See the [sweep manifests](sweeps/) and [archived measurements and figures](results/) for the inputs and outputs.
+[Website summary](../../docs/site/critical-behavior.md#2d-transition-in-the-3d-xy-class) ·
+[Numerical results](RESULTS.md) · [Charge-gap fits](GAP-SCALING.md) ·
+[Sweep manifests](sweeps/) · [Archived measurements and figures](results/)
 
 ## Published targets
 

@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dmrg_report import CORRELATION_FLOOR, ENERGY_TOLERANCE
+from dmrg_report import CORRELATION_FLOOR, ENERGY_TOLERANCE, deep_mott_scoring_reference
 
 
 def classify(observable, reference, margin, relative, absolute):
@@ -39,7 +39,8 @@ def compare(evaluations, dmrg):
     if any(isinstance(header, dict) and header.get("arm") == "ed_transfer_diagnostic" for header in headers):
         return {"status": "diagnostic_only", "key": key, "reason": "ED transfer excluded from cold-start thresholds"}
     reference = dmrg.get(key)
-    if reference is None or reference["status"] not in ("crossing", "no_certified_crossing_below_reference"):
+    if reference is None or reference["status"] not in ("crossing", "no_certified_crossing_below_reference",
+                                                        "certified_reference"):
         return {"status": "reference_unresolved", "key": key,
                 "dmrg_status": reference["status"] if reference else "missing"}
     row = next(run for run in reference["runs"] if run["cap"] == reference["reference"])
@@ -76,8 +77,23 @@ def main():
         report = {}
         for phase in ("sf", "bkt", "mott"):
             evaluations = sorted(args.pilot_root.glob(f"{phase}-eval-*/result.json"))
-            report[phase] = (compare([read_result(path) for path in evaluations], reference)
-                             if len(evaluations) >= 2 else {"status": "evaluation_incomplete"})
+            if len(evaluations) < 2:
+                report[phase] = {"status": "evaluation_incomplete"}
+                continue
+            runs = [read_result(path) for path in evaluations]
+            first = runs[0]
+            scoring_reference = reference
+            if phase == "mott" and first["u_phys_over_t"] == 8.0:
+                config = first["config"]
+                key = f"L{config['length']}-U8-n{config['nmax']}"
+                card = reference.get(key)
+                if card and {"reference", "reference_check"}.issubset(card):
+                    try:
+                        scoring_reference = {key: deep_mott_scoring_reference(card)}
+                    except (KeyError, ValueError) as error:
+                        report[phase] = dict(status="reference_unresolved", key=key, reason=str(error))
+                        continue
+            report[phase] = compare(runs, scoring_reference)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 

@@ -10,6 +10,7 @@ import tomllib
 
 ENERGY_TOLERANCE = 1e-3
 CORRELATION_FLOOR = 5e-4
+DEEP_MOTT_DISTANCES = (1, 2, 3)
 
 
 def measurements(directory, archive):
@@ -27,7 +28,7 @@ def measurements(directory, archive):
                         yield f"{archive}:{name}", tomllib.loads(handle.read().decode())
 
 
-def summarize_cap(runs):
+def summarize_cap(runs, distances=None):
     preferred = max(runs, key=lambda row: (row["sweep_converged"], row["sweeps"], -row["energy_density"]))
     row = dict(preferred, scoring_ready=preferred["sweep_converged"], fixed_cap_energy_margin=0.0,
                fixed_cap_g1_margins=[0.0] * len(preferred["g1"]))
@@ -42,19 +43,59 @@ def summarize_cap(runs):
     check = max(earlier, key=lambda candidate: candidate["sweeps"])
     energy_shift = abs(preferred["energy_density"] - check["energy_density"])
     shifts = [abs(a - b) for a, b in zip(preferred["g1"], check["g1"])]
+    checked = range(len(shifts)) if distances is None else (r - 1 for r in distances)
     stable = energy_shift <= ENERGY_TOLERANCE / 10 and all(
-        shift <= (0.05 * abs(g1) + CORRELATION_FLOOR) / 10 for shift, g1 in zip(shifts, preferred["g1"])
+        shifts[i] <= (0.05 * abs(preferred["g1"][i]) + CORRELATION_FLOOR) / 10 for i in checked
     )
     return row | {"scoring_ready": stable, "convergence_evidence": "repeat_at_same_cap",
                   "fixed_cap_check_path": check["path"], "fixed_cap_energy_margin": energy_shift,
                   "fixed_cap_g1_margins": shifts}
 
 
+def reference_margins(reference, check, distances):
+    tolerances = {r: 0.05 * abs(reference["g1"][r - 1]) + CORRELATION_FLOOR for r in distances}
+    margins = {r: abs(check["g1"][r - 1] - reference["g1"][r - 1])
+               + check["fixed_cap_g1_margins"][r - 1] + reference["fixed_cap_g1_margins"][r - 1]
+               for r in distances}
+    energy = (abs(check["energy_density"] - reference["energy_density"])
+              + check["fixed_cap_energy_margin"] + reference["fixed_cap_energy_margin"])
+    return dict(energy_margin=energy, g1_margins=margins, g1_tolerances=tolerances)
+
+
+def margins_within_goal(energy_margin, g1_margins, g1_tolerances):
+    return 0 <= energy_margin <= ENERGY_TOLERANCE / 10 and all(
+        0 <= g1_margins[r] <= tolerance / 10 for r, tolerance in g1_tolerances.items()
+    )
+
+
+def deep_mott_scoring_reference(card):
+    """Derive a local scoring view from the card's pinned top two certified caps."""
+    comparable = sorted((row for row in card["runs"] if row["scoring_ready"]), key=lambda row: row["cap"])
+    if (len(comparable) < 2 or comparable[-2]["cap"] >= comparable[-1]["cap"]
+            or (card.get("reference_check"), card.get("reference")) !=
+            (comparable[-2]["cap"], comparable[-1]["cap"])):
+        raise ValueError("deep Mott reference requires the original top two certified caps")
+    check, reference = comparable[-2:]
+    if any(len(row[field]) < max(DEEP_MOTT_DISTANCES) for row in (reference, check)
+           for field in ("g1", "fixed_cap_g1_margins")):
+        raise ValueError("deep Mott reference requires G1 and fixed-cap margins at distances 1, 2, and 3")
+    margins = reference_margins(reference, check, DEEP_MOTT_DISTANCES)
+    if not margins_within_goal(**margins):
+        raise ValueError("deep Mott short-range reference margins exceed the scoring goal")
+    fields = ("cap", "energy_density", "g1", "fixed_cap_energy_margin", "fixed_cap_g1_margins")
+    return dict(status="certified_reference", reference=reference["cap"], reference_check=check["cap"],
+                runs=[{field: row[field] for field in fields} for row in (check, reference)],
+                energy_margin=margins["energy_margin"],
+                **{field: {str(r): value for r, value in margins[field].items()}
+                   for field in ("g1_margins", "g1_tolerances")})
+
+
 def group_report(length, coupling, rows):
+    local = DEEP_MOTT_DISTANCES if coupling == 8.0 else None
     runs_by_cap = defaultdict(list)
     for row in rows:
         runs_by_cap[row["cap"]].append(row)
-    rows = [summarize_cap(runs_by_cap[cap]) for cap in sorted(runs_by_cap)]
+    rows = [summarize_cap(runs_by_cap[cap], local) for cap in sorted(runs_by_cap)]
     comparable = [row for row in rows if row["scoring_ready"]]
     result = {"runs": rows}
     if len(comparable) < 2:
@@ -67,27 +108,14 @@ def group_report(length, coupling, rows):
     def value(row, distance):
         return row["g1"][distance - 1]
 
-    distances = {length // 4, length // 2}
-    if coupling >= 8:
-        resolved = [
-            r for r in range(1, length // 2 + 1)
-            if value(reference, r) - abs(value(reference, r) - value(previous, r))
-            - previous["fixed_cap_g1_margins"][r - 1] - reference["fixed_cap_g1_margins"][r - 1] > 1e-2
-        ]
-        distances.add(max(resolved, default=1))
-    tolerances = {r: 0.05 * abs(value(reference, r)) + CORRELATION_FLOOR for r in sorted(distances)}
-    margins = {r: abs(value(previous, r) - value(reference, r)) +
-               previous["fixed_cap_g1_margins"][r - 1] + reference["fixed_cap_g1_margins"][r - 1]
-               for r in tolerances}
-    energy_margin = (abs(previous["energy_density"] - reference["energy_density"]) +
-                     previous["fixed_cap_energy_margin"] + reference["fixed_cap_energy_margin"])
-    result |= {"reference": reference["cap"], "reference_check": previous["cap"],
-               "energy_margin": energy_margin, "g1_margins": margins, "g1_tolerances": tolerances}
-    if energy_margin > ENERGY_TOLERANCE / 10 or any(
-        margins[r] > tolerance / 10 for r, tolerance in tolerances.items()
-    ):
+    distances = local or sorted({length // 4, length // 2})
+    reference_errors = reference_margins(reference, previous, distances)
+    result.update(reference=reference["cap"], reference_check=previous["cap"], **reference_errors)
+    if not margins_within_goal(**reference_errors):
         return result | {"status": "reference_margin_exceeds_goal"}
 
+    energy_margin = reference_errors["energy_margin"]
+    margins, tolerances = reference_errors["g1_margins"], reference_errors["g1_tolerances"]
     for row in older:
         energy_error = abs(row["energy_density"] - reference["energy_density"])
         energy_uncertainty = energy_margin + row["fixed_cap_energy_margin"]

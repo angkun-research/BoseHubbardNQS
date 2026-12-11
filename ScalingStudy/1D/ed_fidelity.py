@@ -20,7 +20,7 @@ import sys
 sys.dont_write_bytecode = True
 
 from ed_protocol import (
-    ATTENTION, BANDS, MODELS, PARAMETER_CAP, PHASES, SCREEN_MODELS,
+    ATTENTION, BANDS, DEFAULT_SCREEN_MODELS, MODELS, PARAMETER_CAP, PHASES, SCREEN_MODELS,
     confirmation_report, confirmation_trials, cost_estimate, tuning_choices, tuning_trials, width_for_band,
 )
 
@@ -167,7 +167,7 @@ def run_command(args):
             raise ValueError(f"provide a zero-based index from 0 through {len(trials) - 1} or use a Slurm array")
         run_trial(trials[index], args.dry_run)
     elif args.command == "plan-screen":
-        architectures = list(dict.fromkeys(args.arch or SCREEN_MODELS))
+        architectures = list(dict.fromkeys(args.arch or DEFAULT_SCREEN_MODELS))
         if args.length == 10:
             previous = read_manifest(args.from_confirmation, "confirmation")
             if {trial["length"] for trial in previous["trials"]} != {8}:
@@ -240,7 +240,8 @@ def main():
     screen = commands.add_parser("plan-screen", help="print a tuning manifest for the L=8 or L=10 screen")
     screen.add_argument("--length", type=int, choices=(8, 10), default=8)
     screen.add_argument("--from-confirmation", type=Path, help="L=8 confirmation manifest required for L=10")
-    screen.add_argument("--arch", choices=SCREEN_MODELS, action="append", help="defaults to all screening candidates")
+    screen.add_argument("--arch", choices=SCREEN_MODELS, action="append",
+                        help="select a candidate explicitly; defaults to the original screening set")
     screen.add_argument("--output-root", type=Path, required=True, help="existing or new Lustre root for tuning trials")
     runtime_options(screen)
 

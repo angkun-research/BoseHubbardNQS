@@ -98,6 +98,8 @@ def train(config, output, expected_parameters, *, initial_weights=None):
         model.load_state_dict(initial_weights, strict=True)
     use_adam = config["optimizer"] == "adam"
     spring_state = {} if config["optimizer"] == "spring" else None
+    direct_sr = config["optimizer"] == "sr"
+    scheduled_lr = direct_sr and "lr_final" in config
     optimizer = torch.optim.Adam(model.parameters(), lr=config["lr"], foreach=False) if use_adam else None
     workspace = None if use_adam else sr_workload(chains * config["sample_steps"], expected_parameters,
                                                   config["sr_jacobian_chunk"], config["sr_workspace_mib"],
@@ -213,8 +215,15 @@ def train(config, output, expected_parameters, *, initial_weights=None):
                             config["steps"], step,
                         )
                         update_config = dict(config, sr_lambda=actual_damping)
+                    if scheduled_lr:
+                        actual_lr = damping_at_update(
+                            config["lr"], config["lr_final"], config["lr_decay_after"], config["steps"], step,
+                        )
+                        update_config = dict(update_config, lr=actual_lr)
                     diagnostics["sr"] = sr_update(model, samples, energies, update_config, workspace,
                                                   spring_state=spring_state)
+                    if direct_sr:
+                        diagnostics["sr"]["lr"] = update_config["lr"]
                     if "sr_lambda_final" in config:
                         diagnostics["sr"]["damping"] = actual_damping
                 mean, std = energies.double().mean().item() / length, energies.double().std(unbiased=False).item() / length
@@ -250,6 +259,8 @@ def train(config, output, expected_parameters, *, initial_weights=None):
     if "sr_lambda_final" in config:
         optimizer_metadata.update(lambda_final=config["sr_lambda_final"],
                                   lambda_decay_after=config["sr_lambda_decay_after"])
+    if scheduled_lr:
+        optimizer_metadata.update(lr_final=config["lr_final"], lr_decay_after=config["lr_decay_after"])
     if spring_state is not None:
         optimizer_metadata.update({
             "class": "SPRING with centered normalized ridge",

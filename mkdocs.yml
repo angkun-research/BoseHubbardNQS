@@ -37,6 +37,7 @@ nav:
       - Python: api/python.md
       - Julia: api/julia.md
   - Benchmarks and limitations: benchmarks.md
+  - Critical behavior results: critical-behavior.md
   - Development and documentation: development.md
 
 plugins:

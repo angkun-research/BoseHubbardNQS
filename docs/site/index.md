@@ -25,6 +25,7 @@ existing 2D training and measurement workflows.
 - [Use the Julia interface](julia.md).
 - [Evaluate batches on CPU or CUDA](batching.md).
 - [Inspect measured accuracy and its limits](benchmarks.md).
+- [Compare the 1D BKT and 2D 3D XY numerical results](critical-behavior.md).
 
 ## Neural quantum states
 

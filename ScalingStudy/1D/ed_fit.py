@@ -1,5 +1,6 @@
 """Sparse fixed-sector references and full-sector exact-fidelity optimization."""
 
+import math
 import os
 from pathlib import Path
 import random
@@ -14,7 +15,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ed_protocol import ATTENTION, CHECKPOINT_FRACTIONS, GATE, PHASES, TIGHT_TARGET
+from ed_protocol import ATTENTION, CHECKPOINT_FRACTIONS, GATE, GJ_DIHEDRAL, PHASES, TIGHT_TARGET, gj_pair_count
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -127,11 +128,48 @@ class DihedralConv1D(nn.Module):
         return self.readout(self.site_features(configurations).mean(dim=(1, 3))).squeeze(-1)
 
 
+class GJDihedralConv1D(DihedralConv1D):
+    """Fixed-number condensate times a trainable Jastrow and dihedral CNN residual."""
+
+    def __init__(self, length, channels, width):
+        pairs = gj_pair_count(length)
+        super().__init__(channels, width)
+        self.onsite_coefficient = nn.Parameter(self.readout.weight.new_zeros(()))
+        self.pair_coefficients = nn.Parameter(self.readout.weight.new_zeros((pairs,)))
+        self.isolated_coefficient = nn.Parameter(self.readout.weight.new_zeros(()))
+        nn.init.zeros_(self.readout.weight)
+        nn.init.zeros_(self.readout.bias)
+        self.register_buffer("centered_occupations",
+                             torch.arange(channels, dtype=self.readout.weight.dtype) - 1, persistent=False)
+        self.register_buffer("condensate_by_occupation",
+                             self.readout.weight.new_tensor([-0.5 * math.lgamma(n + 1) for n in range(channels)]),
+                             persistent=False)
+        sites = torch.arange(length)
+        distances = torch.arange(1, pairs + 1)[:, None]
+        self.register_buffer("pair_sites", (sites + distances) % length, persistent=False)
+
+    def forward(self, configurations):
+        # The occupation histogram makes the condensate independent of site ordering.
+        condensate = configurations.sum(dim=-2) @ self.condensate_by_occupation
+        density = configurations @ self.centered_occupations
+        onsite = -0.5 * density.square().sum(dim=-1)
+        # Only r < L/2 is fitted. At N=L, the missing pair sum is fixed by the other sums.
+        pairs = -(density.unsqueeze(-2) * density[..., self.pair_sites]).sum(dim=-1)
+        excess, holes = density > 0, density == -1
+        isolated_excess = excess & ~(holes.roll(1, -1) | holes.roll(-1, -1))
+        isolated_holes = holes & ~(excess.roll(1, -1) | excess.roll(-1, -1))
+        isolated = -(isolated_excess | isolated_holes).sum(dim=-1)
+        return (condensate + self.onsite_coefficient * onsite + pairs @ self.pair_coefficients
+                + self.isolated_coefficient * isolated + super().forward(configurations))
+
+
 def build_model(arch, length, nmax, width):
     if arch == "InvariantConv1D":
         return InvariantConv1D(nmax + 1, width)
     if arch == "DihedralConv1D":
         return DihedralConv1D(nmax + 1, width)
+    if arch == GJ_DIHEDRAL:
+        return GJDihedralConv1D(length, nmax + 1, width)
     constructor = getattr(legacy_models, arch)
     model = constructor(length, nmax + 1, width) if arch != "JastrowNet" else constructor(length, nmax + 1)
     for module in model.modules():
@@ -263,7 +301,7 @@ def fit(config, estimate):
     initial_translation = translation_error(model, basis, channels)
     fit_started = time.perf_counter()
     sanity_seconds = 0.0
-    if arch == "DihedralConv1D":
+    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
         initial_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
     for step in range(steps_allowed + 1):
         logits = log_amplitudes(model, chunks, channels)
@@ -303,7 +341,7 @@ def fit(config, estimate):
     training_seconds = time.perf_counter() - fit_started
     model.load_state_dict(best_state)
     best_translation = translation_error(model, basis, channels)
-    if arch in ("InvariantConv1D", "DihedralConv1D") and max(initial_translation, best_translation) > 1e-5:
+    if arch in ("InvariantConv1D", "DihedralConv1D", GJ_DIHEDRAL) and max(initial_translation, best_translation) > 1e-5:
         raise RuntimeError("the invariant model has an unexpected cyclic translation error")
     _, _, psi = fidelity_terms(best_logits, logref)
     unused = channels**2 if arch == "JastrowNet" else 0
@@ -326,7 +364,7 @@ def fit(config, estimate):
                     "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None},
         "cost": dict(estimate, extra_terminal_score_flops_estimate=estimate["estimated_flops_per_score"]),
     }
-    if arch == "DihedralConv1D":
+    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
         best_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
         if max(initial_reflection, best_reflection) > 1e-5:
             raise RuntimeError("the dihedral model has an unexpected reflection error")

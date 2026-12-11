@@ -1,4 +1,8 @@
-# ISAAC-NG pilot
+# 1D scaling run ledger
+
+See the [study overview](README.md) for the current results and acceptance
+criteria. This ledger records the archived runs in order, including the
+protocol in effect at the time of each campaign.
 
 See the [pilot summary](README.md) for the final findings and workflow
 entry points. This ledger preserves the order of the runs and checks.
@@ -89,7 +93,7 @@ The grouped $L=10$ tuning arrays timed out. Their confirmation jobs could
 never satisfy their `afterok` dependencies, and their report jobs were
 waiting behind those confirmations. Recovery retains all 69 completed
 tuning results and runs only the 39 missing trials with
-[one trial per Slurm task](ed-screen-recover.sbatch). Interrupted trial
+one trial per Slurm task (`ed-screen-recover.sbatch`). Interrupted trial
 directories are retained under sibling names ending in
 `.interrupted-JOB_ID`. Confirmation also uses one trial per task, with
 longer allocations on `campus` for the three attention models. Both
@@ -768,9 +772,9 @@ and Slurm script syntax, then passed the CPU SR, attention Jacobian,
 mixed proposal, and retained-stride smoke checks. Job 6669575 passed all
 four existing 1D VMC regression tests on CPU. Evidence export job
 6669573 recorded the final bracket and cohort data with source report
-names, SHA-256 hashes, and originating job IDs. The [numerical
-summary](results/pilot-summary.json) and [MPS figure](results/mps-brackets.pdf)
-are the repository copies.
+names, SHA-256 hashes, and originating job IDs. The local exports are
+`results/pilot-summary.json` and `results/mps-brackets.pdf` inside the study's
+Git-ignored results directory.
 
 ## December 1 follow-up submissions
 
@@ -788,7 +792,7 @@ unless indicated otherwise. Reports depend on successful upstream jobs.
 | $L=32$ BKT 10% nonlocal proposals with 32 burn-in steps per update, seed 303 | 6707965 | 6707972 | 6707977 |
 | $L=48$ superfluid width 24, three matched seeds | 6707967 | 6707973 | 6707976 |
 
-The Mott [launcher](ed-mott-warm-start.sbatch) writes into
+The Mott launcher (`ed-mott-warm-start.sbatch`) writes into
 `mott-warm-start/`. Its smoke completed in 2m 54s with Slurm exit code
 `0:0`. Both arms started from the supervised checkpoint with exact
 infidelity $6.22\times10^{-5}$. After one Adam update at learning rate
@@ -804,13 +808,13 @@ gate by update five and ended at $2.25\times10^{-3}$. At $3\times10^{-4}$,
 the exact and sampled arms ended at $1.22\times10^{-3}$ and
 $1.71\times10^{-2}$, respectively. These are seed-101 diagnostics.
 
-The gapless [launcher](vmc-gapless-followup.sbatch) writes into
+The gapless launcher (`vmc-gapless-followup.sbatch`) writes into
 `gapless-followup/`. The BKT arms change one training setting each
 against array 6667650 and use the same two frozen local-kernel
 evaluations with stride 16. Seed 303 is a diagnostic selected from the
 pilot. A promising arm requires three fresh training seeds to qualify.
 The superfluid arm changes only width against array 6667583 and uses
-the same 256 updates and frozen evaluation protocol. The [reporter](vmc_gapless_report.py)
+the same 256 updates and frozen evaluation protocol. The reporter (`vmc_gapless_report.py`)
 records target comparisons, effective sample sizes, blocking curves,
 and split-chain means for the equilibrium review.
 Preflight job 6708001 completed with exit code `0:0`, verifying the three
@@ -828,7 +832,7 @@ checked the feature action, scalar invariance, gradients and SR Jacobian
 for every rotation and reflection at $L=7,8,16$. Job 6710059 passed those
 checks and a two-update ED training smoke with Slurm exit code `0:0`.
 
-The [campaign launcher](convolution-campaign.sbatch) uses the archived
+The campaign launcher (`convolution-campaign.sbatch`) uses the archived
 ED gates for FCNet and Conv1DNet. The new model runs the existing ED
 screen at $L=8$ and advances to $L=10$ only on a pass. Both ED gates
 require median infidelity at most $10^{-3}$ in each of the three phases.
@@ -845,7 +849,7 @@ and 0.03 with damping 0.01 and 0.03. All use 128 updates at BKT on seed
 256-update training seeds in each of the superfluid and BKT phases.
 The superfluid uses the setting selected at BKT. Two independent
 frozen evaluations per seed compare energy and $G_1(4),G_1(8)$ against
-the existing DMRG references. The [report](convolution_campaign.py)
+the existing DMRG references. The report (`convolution_campaign.py`)
 includes parameter and compute accounting, target intervals, effective
 sample sizes, and chain diagnostics. Review equilibration before
 certifying a crossing or promoting a model to $L=24$.
@@ -2132,3 +2136,424 @@ reports and preflights the dilation control against its pinned
 baseline source. The combined capacity replay validates 226
 ordinary and 20 two-stage inputs with zero input issues. Outputs
 are under `capacity-20261202/commit-validation-6728267/`.
+
+## December 7 deep Mott convergence criterion
+
+The 1D study now requires energy per site and $G_1(1)$, $G_1(2)$,
+and $G_1(3)$ for convergence at $U/t=8$. The [study plan](plan.md)
+specifies the tolerances and frozen-evaluation rule. Earlier Mott
+reports record the criterion used for each run.
+
+Slurm array `6746864` evaluated the six saved $L=16$ DihedralConv1D
+checkpoints from the 5,120-update direct-SR continuation. Both walker
+layouts have three matched training seeds and two independent evaluations
+per seed. All 12 evaluations passed energy per site and all three
+short-range correlations against DMRG. Both layouts passed all three
+seeds. The array and report job `6746865` completed with exit code
+`0:0` by 4:21 p.m. EST. The report is
+`mott-l16-local-convergence-20261207-151230/report.json` under the
+project Lustre scratch directory.
+
+The $L=32$ follow-up evaluates the archived standard and dilation-five
+checkpoints at the short distances using their respective model
+implementations (array `6748334`, report `6748335`). Each archived
+checkpoint represents training seed 707. The new DihedralConv1D
+cohort uses three fresh seeds, 14,723 parameters, 1,024 direct-SR
+updates at learning rate and ridge 0.01, and 8,192 samples per update
+from 512 walkers. Planning, training, evaluation, and reporting use
+jobs `6748336` through `6748339` under
+`mott-l32-local-20261207-190909` on the project Lustre scratch directory.
+
+Both archived checkpoints passed both short-range evaluations on seed
+707. The fresh fixed-ridge V100S run diverged on seed 101 at update 5.
+The other two tasks took 360–688 seconds per update and were cancelled
+before their first trained checkpoint because the six-hour allocation
+could not reach it. The traces remain in the original run directory.
+
+The replacement keeps width 34, 8,192 draws per update and a learning
+rate of 0.01 on CPUs. It holds the ridge at 0.1 through update 256 and
+tapers to 0.001 by update 2,048. Training seeds 101 and 202 run as
+`6748928_0` and `6748928_1` on the public high-memory queues. The public
+node cap blocked seed 303, so it runs as `6748944_2` on the group condo.
+The two evaluation checkpoints are 1,024 and 2,048 updates; their
+reports are jobs `6748942` and `6748930`, respectively. The output root
+is `mott-l32-cpu-ridge-warmup-20261207-225729/` on Lustre scratch.
+
+## December 7 larger-size CNN and non-neural variational baseline
+
+The existing 14,723-parameter DihedralConv1D advances to a single-seed
+$L=48$ Mott pilot first. Jobs `6748969` (V100S) and `6748971` (H100)
+measure complete direct-SR updates with 4,096 draws and 2,048-row
+amplitude batches. The H100 pilot proceeds to 256 updates if the
+measured rate fits the allocation. Its short-range frozen evaluations
+and report are jobs `6748973` and `6748975`. The output prefix is
+`mott-l48-gpu-pilot-20261207-230729`. The matched CPU timing is job
+`6748979`. If the H100 pilot fails or exceeds the throughput budget,
+the 512-update CPU pilot and its evaluations release as jobs
+`6748984`–`6748986`.
+
+The pure Gutzwiller–Jastrow diagnostic (`mott_gutzwiller_jastrow.py`)
+minimizes the exact finite-sector energy at $L=8$ and $10$. It compares
+an on-site Gutzwiller factor with two density-Jastrow extensions,
+nearest-neighbor and inverse lattice Laplacian, on the same
+fixed-number condensate. Job `6748977` wrote
+`mott-gutzwiller-jastrow-20261207-230752.json` on Lustre scratch.
+Job `6748980` added a distance-resolved density Jastrow and the same
+ansatz with an isolated particle–hole defect penalty. The latter gave
+the lowest energy, with errors of $0.01250t$ at $L=8$ and $0.01447t$
+at $L=10$ per site. All five variants missed the joint criterion.
+The full comparison is
+`mott-jastrow-distance-ablation-20261207-230956.json`.
+
+The CNN hybrid benchmark (`mott_gj_cnn_hybrids.py`) compares the width-12
+plain DihedralConv1D, a linear CNN correction to the fitted classical
+state, and a nonlinear correction using pooled CNN features and four
+density descriptors. Both hybrids start with zero neural correction and
+the same frozen classical coefficients. The models share the initial
+CNN trunk and fit the exact energy for 128 Adam updates at 0.003.
+The linear and nonlinear hybrids have 2,029 and 2,305 trainable neural
+parameters, respectively. The physical scores use energy per site and
+$G_1(1)$, $G_1(2)$, and $G_1(3)$.
+
+The two-update smoke job `6749089` verified the common initial state
+and ring symmetries. Arrays `6749095` and `6749097` run seeds 101,
+202, and 303 at $L=8$ and $L=10$, respectively. Their summaries are jobs
+`6749096` and `6749098`, under
+`mott-gj-cnn-hybrid-20261207-232718/` on Lustre scratch.
+
+All three $L=8$ tasks and their summary finished with exit code
+`0:0`. After 128 updates, the median energy errors per site in units of
+$t$ were 0.11825 for the plain CNN, 0.01250 for the classical baseline,
+0.00564 for the linear correction, and 0.00518 for the nonlinear
+correction. Both hybrids passed $G_1(1)$ and $G_1(2)$ for every seed.
+Energy and $G_1(3)$ missed their tolerances for every hybrid seed.
+The nonlinear correction gave lower energy in two of three paired
+seeds. The full comparison is in `l8-summary.json`.
+
+All three $L=10$ tasks and their summary also completed. The median
+energy errors per site in units of $t$ were 0.14620 for plain
+DihedralConv1D, 0.01447 for the classical baseline, 0.00813 for the
+linear correction, and 0.00787 for the nonlinear correction. Both
+hybrids missed the joint convergence criterion for all three seeds.
+See `l10-summary.json` beside the $L=8$ summary.
+
+## December 7 superfluid and BKT test of the product ansatz
+
+Job `6749155` ran exact ED comparisons of two pure Jastrow forms at
+$U/t=2$ and $3.275$ on $L=8$ and $10$ rings. The distance-resolved
+form with the isolated-defect term passed the $L=8$ superfluid cell
+and missed the $L=10$ energy tolerance by $8.75\times10^{-6}t$ per
+site. At BKT it passed both correlation tolerances and had energy
+errors of $0.00396t$ and $0.00414t$ per site, respectively. The
+report is `gutzwiller-jastrow-gapless-probe-20261207-234636.json`.
+
+The cross-phase benchmark (`gj_cnn_cross_phase.py`) fits the same
+classical feature family as the Mott product separately at each
+coupling and size. It compares the frozen classical state, a plain
+width-12 DihedralConv1D, and the product with a linear CNN residual.
+Jobs `6749174`–`6749178` cover the smoke test, three seeds per
+phase at $L=8$ and $10$, and the two summaries. They use 128 exact
+Adam updates with energy per site and $G_1(\lfloor L/4\rfloor)$ and
+$G_1(L/2)$ as the physical targets. The output root is
+`gj-cnn-cross-phase-20261207-234808/` on Lustre scratch.
+
+The $L=8$ array and summary completed with exit code `0:0`.
+The product passed energy and both correlations on all three seeds
+at each coupling. Its median energy errors were $8.03\times10^{-5}t$
+per site in the superfluid and $4.93\times10^{-4}t$ per site at BKT.
+The plain CNN passed zero of three seeds in both phases at 128
+updates. The pure Jastrow passed in the superfluid and missed the
+BKT energy threshold. The report is `l8-summary.json`.
+
+## December 8 Mott product optimization at longer budgets
+
+The width-12 product with fixed classical coefficients replays the
+same six $L=8$ and $L=10$ training seeds from the 128-update benchmark
+and extends them to 1,536 full-sector exact-energy updates. Adam
+uses learning rate 0.003 through update 512, tapers exponentially
+to 0.0003 at update 1,280, and holds that rate for the final 256
+updates. The reports compare the replayed update 128 against the
+archive and track energy, $G_1(1)$, $G_1(2)$, $G_1(3)$, and exact
+gradient norms per site. Terminal checkpoints retain the CNN and
+Adam state.
+
+Smoke job `6749262` precedes arrays `6749263` and `6749264` for
+$L=8$ and $L=10$, followed by summaries `6749265` and `6749266`.
+The output root is `mott-gj-linear-convergence-20261208-000935/`
+on Lustre scratch.
+
+All six fits and both summaries completed with exit code `0:0`.
+All three seeds passed the joint exact-energy and short-range criterion
+by the scored checkpoint at update 352 for $L=8$ and update 576 for
+$L=10$. At 1,536 updates, the median energy errors per site were
+$1.68\times10^{-4}t$ and $2.71\times10^{-4}t$, respectively. Across the
+six fits, the last 256 updates lowered energy by
+$1.35\times10^{-5}t$ to $3.70\times10^{-5}t$ per site. The final exact
+gradient infinity norms per site were $2.13\times10^{-5}$ to
+$5.98\times10^{-5}$. At update 128, the largest replay discrepancy was
+$1.89\times10^{-5}$ in a correlation on the $L=10$ seed 101.
+
+The overnight DihedralConv1D passed at $L=32$ on two of three seeds at
+1,024 updates and all three at 2,048 updates (reports `6748942`
+and `6748930`). The $L=48$ CPU pilot passed both frozen checks on
+seed 707 at 512 updates (report `6748986`).
+
+## December 8 FCNet, Conv1D, and Gutzwiller–Jastrow CNN scaling
+
+The FCNet and plain Conv1D Mott campaign uses energy per site and
+$G_1(1)$, $G_1(2)$, and $G_1(3)$ at every size. Job `6752365` rescores
+seven archived checkpoints at $L=16$ and $24$ with two frozen
+evaluations each. The earlier FCNet seed 202 at $L=16$ had a
+numerical failure before a terminal checkpoint. Jobs `6752366`
+and `6752367` train and evaluate new three-seed cohorts at $L=24$
+and $32$ and single-seed scouts at $L=48$ and $64$, using parameter
+bands near 60,000 for FCNet and 15,000 for plain Conv1D. Each fit
+has 1,024 direct-SR updates, 4,096 draws per update, learning rate
+0.01, and a ridge that falls from 0.1 to 0.001 after update 256.
+Job `6752368` records passes, misses, and incomplete evaluations
+under `mott-fc-conv-scaling-20261208-115710/`.
+
+GJDihedralConv1D registers the product of a fixed-number condensate,
+trainable Gutzwiller–Jastrow terms, and DihedralConv1D. The screening
+recipe preselects width 12 and Adam learning rate 0.003 with at most
+2,048 exact-fidelity updates per seed and the existing fidelity
+threshold. Jobs `6752413`–`6752417` run the CPU SR and checkpoint
+smoke test and the three-phase $L=8$ and $L=10$ ED confirmations.
+Passing both ED screens releases the three-phase $L=16$ VMC
+cohorts in job `6752418`. A passing phase releases its larger
+single-seed scouts in job `6752420`. The output root for that
+pipeline is `gj-dihedral-scaling-20261208-115944/` on Lustre.
+
+The FCNet and Conv1D Mott report `6752368` completed. Both
+architectures missed the joint criterion in their three-seed
+$L=24$ and $L=32$ cohorts. The plain Conv1D scout was inconclusive
+at $L=48$ and missed at $L=64$. The FCNet scouts stopped on
+nonfinite sampled values at updates 277 and 620 at $L=48$ and
+$L=64$, respectively. The archived $L=16$ rescoring also
+missed on every evaluable seed.
+
+The last hybrid $L=8$ ED task `6752414_2` had a public maintenance
+reservation on `long-bigmem`. It moved to public `short` with its
+original job ID and started at 6:17 p.m. EST on December 8.
+The $L=8$ report still waits for that seed before releasing the
+$L=10$ confirmation.
+
+The $L=8$ screen completed and passed all three phases (report
+`6752415`). The $L=10$ array `6752416` started after the report.
+The pending VMC jobs were replaced by arrays `6754870` and
+`6754871` to advance a phase after its first passing frozen state at
+$L=16$. The new workflow tries up to three seeds at $L=16$ and
+uses one seed per larger size. The ED array and its report
+`6752417` retain their job IDs.
+
+The $L=10$ screen finished with median infidelities
+$9.00\times10^{-5}$ in the superfluid, $4.45\times10^{-4}$ at BKT,
+and $1.18\times10^{-3}$ in deep Mott. Mott seed 101 individually
+passed at $5.07\times10^{-4}$. The Mott cohort median qualified for
+the bounded ED retest. Jobs `6755120`–`6755124` plan, replay, and
+extend the three Mott fits on their original nodes, then merge the
+results. The $L=16$ VMC array `6755162` now depends on that merge.
+The larger-size tests use separate public short-queue tasks for
+training and evaluation. Their job groups are `6755163`–`6755165`
+for superfluid, `6755166`–`6755168` for BKT, and
+`6755169`–`6755171` for Mott.
+
+The three $L=10$ Mott retests completed through update 4,096.
+The largest replay-score discrepancy was $1.09\times10^{-12}$.
+The final infidelities for seeds 101, 202, and 303 were
+$1.63\times10^{-4}$, $5.87\times10^{-4}$, and $4.21\times10^{-4}$,
+respectively. Merge job `6755124` completed with exit code `0:0` and
+recorded the passing Mott median in `ed-l10-bounded-retest-report.json`.
+
+The superfluid $L=16$ VMC task `6755162_0` started on `campus-bigmem`.
+That QoS's one-node limit held the other phases. BKT (`6755162_1`)
+and deep Mott (`6755162_2`) started after moving their existing jobs
+to public `long-bigmem` and `campus`, respectively. The later scout
+jobs retain their dependencies on the original task IDs.
+
+The $L=48$ and $L=64$ scout fits and paired evaluations were moved to
+public `campus` with a six-hour wall limit. Earlier $L=48$ dihedral
+sampling timings and the current hybrid training rate indicated a
+risk of overrunning the short partition. The $L=24$ and $L=32$ tasks
+remain on `short`.
+
+Superfluid and BKT each passed the $L=16$ physical targets on seed
+101 in both frozen evaluations. The two $L=16$ Slurm tasks completed
+with exit code `0:0`. Their larger fits started at all four sizes.
+The BKT $L=48$ and $L=64$ fits moved to public `long-bigmem` and
+`campus-bigmem`, respectively, when `campus` held them for resources.
+The superfluid $L=64$ fit started on `condo-cbatist2` after the public
+queues had no eligible slots.
+
+The first cold deep-Mott seed passed $G_1(1)$, $G_1(2)$, and $G_1(3)$
+in both frozen checks. Its energy errors were $0.00274t$ and
+$0.00280t$ per site. The scheduled cohort advanced to seed 202.
+Job `6756333` separately extends the saved 1,024-update Mott seed 101
+weights by another 1,024 direct-SR updates with fresh walkers. The
+continuation holds learning rate 0.01 and the preceding run's final
+ridge 0.001. It has two fresh frozen checks and writes its report under
+`mott-l16-seed101-extension/`.
+
+The Mott continuation completed with exit code `0:0` and passed
+both frozen evaluations after 2,048 total updates. The energy errors
+were $4.16\times10^{-4}t$ and $4.09\times10^{-4}t$ per site.
+All three short-range correlations passed both runs. This checkpoint
+releases the four larger, cold-start Mott scouts. The $L=24$ and
+$L=32$ jobs are `6756863`–`6756864`, the $L=48$ and $L=64$ jobs
+are `6756865`–`6756866`, and `6756867` merges them. Pending jobs
+`6755169`–`6755171` were canceled after submitting their replacements.
+The original $L=16$ cold-start cohort continues independently.
+
+The $L=16$ Mott cold-start cohort `6755162_2` completed with exit code
+`0:0`. All three 1,024-update seeds missed energy in both evaluations.
+Seeds 101 and 202 passed all three short-range correlations. Seed 303
+passed $G_1(1)$ and $G_1(3)$, with $G_1(2)$ unresolved in both
+checks. The recorded $L=16$ Mott pass comes from the longer seed 101
+continuation.
+
+Superfluid report job `6755165` completed with exit code `0:0`.
+The hybrid passed all physical checks at $L=16$ on seed 101 and at
+$L=24,32,48,64$ on scout seed 707. Each larger result has two
+independent frozen evaluations in its corresponding `sf-l*/report.json`.
+
+BKT report job `6755168` completed with exit code `0:0`. The
+hybrid passed at $L=16,24,32,48$. At $L=64$, energy and $G_1(16)$
+passed both checks, and both $G_1(32)$ means were within tolerance.
+The first $G_1(32)$ error interval extended $2.15\times10^{-4}$
+beyond the conservative tolerance. The second check passed, giving
+an unresolved result in `bkt-l64/report.json`.
+
+The $L=48$ and $L=64$ Mott fits finished with exit code `0:0`.
+Their paired frozen evaluations have six-hour allocations. Slurm
+denied a wall-time increase after they started. Recovery jobs
+`6758022` and `6758023` wait for the corresponding evaluation tasks,
+preserve completed results, and rerun only unfinished evaluations
+with the original checkpoint and sampler settings. The final Mott
+report `6756867` now waits for those recovery jobs as well.
+
+After the first $L=48$ frozen check passed three hours of runtime,
+job `6758125` was released on `campus-bigmem` to run the second check
+independently. Both evaluators use the same manifest and checkpoints.
+The exclusive evaluation task record assigns the second check to one
+job. Recovery job `6758022` waits for both evaluator jobs before it can
+archive any incomplete artifacts or rerun either check.
+
+Job `6758125` completed the second $L=48$ check in 44 minutes on
+`srm1527`. The first check's allocation `6756866_2` had run more
+than four and a half hours with no completed result. It was stopped
+after verifying the second result and routing `6758022` to the same
+public high-memory node. The recovery keeps the finished check and
+archives the interrupted first attempt before rerunning it.
+
+The recovered first $L=48$ check took 44 minutes, and `6758023`
+verified both $L=64$ checks were already complete. Final Mott report
+job `6756867` completed with exit code `0:0` at 8:23 a.m. EST on
+December 9. The 1,024-update cold-start scouts passed all three
+short-range correlations at $L=24,32,48,64$ in both frozen checks.
+Their two energy errors per site were $0.00262$–$0.00264t$ at $L=24$,
+$0.00232$–$0.00247t$ at $L=32$, $0.00139$–$0.00141t$ at $L=48$,
+and $0.00113$–$0.00128t$ at $L=64$. Each exceeded the $0.001t$
+tolerance. The only passing Mott state in this campaign was the
+$L=16$ seed 101 continuation through 2,048 total updates. All tracked
+jobs had left the queue by the 8:37 a.m. EST check.
+
+## December 9 size-scaling follow-up
+
+The follow-up runs under `vmc-follow-up-20261209-112655-PNftlf/` on
+Lustre scratch. `job-ids.txt` records submissions and `report-jobs.txt`
+lists the final report IDs. All production jobs use CPUs. Earlier
+matched $L=48$ direct-SR timings favored CPUs over H100 and V100S.
+Jobs `6759916` and `6759917` compare CPU and H100 on short frozen
+evaluations of the same SF $L=48$ dihedral and BKT $L=64$ hybrid
+checkpoints. The CPU finished the two cases in 273 and 129 seconds
+of evaluation time. The H100 was still on the first case after
+7 minutes 41 seconds and was canceled. The queued V100S comparison
+`6759918` was also canceled.
+
+Superfluid $L=48$ DihedralConv1D at 60,551 parameters and BKT $L=64$
+GJDihedralConv1D at 2,062 parameters each get two fresh evaluations
+with 32,768 retained steps per chain. The SF evaluations run in
+`6760003` with 16-hour allocations, replacing the shorter pair
+`6759933`. Their report `6759934` gates SF $L=64$ at the same width.
+The BKT hybrid evaluations run in `6759936`, with report `6759937`.
+
+BKT DihedralConv1D at $L=48$ continues seed 202's 60,551-parameter
+checkpoint for 512 additional updates (`6759941`, report `6759943`).
+The $L=64$ scouts use 768 updates at 239,609 plain Conv1D parameters
+(`6759973`, report `6759975`) and 60,551 dihedral parameters
+(`6759947`, report `6759949`). The plain Conv1D replacement increased
+the SR workspace cap to 10,000 MiB after the first job `6759944`
+stopped during preflight.
+
+Deep-Mott GJDihedralConv1D continues saved $L=24,32,48,64$ weights for
+another 1,024 updates with fixed learning rate 0.01, ridge 0.001,
+and fresh sampler and evaluation seeds. The fit jobs are `6759950`,
+`6759953`, `6759956`, and `6759959`. Their reports release the
+14,723-parameter $L=64$ DihedralConv1D fit `6759962`. The Mott checks
+use energy per site and $G_1(1)$, $G_1(2)$, and $G_1(3)$. Public
+CPU start estimates delayed seven ready jobs to December 11, so they
+started on the available `condo-cbatist2` CPUs.
+
+The first two hybrid Mott continuations pass the joint target after
+2,048 total updates. At $L=24$, the two frozen energy errors were
+$5.32$ and $5.99\times10^{-4}t$ per site. At $L=32$, they were
+$1.03\times10^{-4}t$ and $6.36\times10^{-5}t$ per site. All three
+short-range correlations pass in both evaluations at both sizes.
+Report jobs `6759952` and `6759955` completed with exit code `0:0`.
+
+The $L=48$ Mott hybrid continuation also passes both checks after
+2,048 total updates. The two energy errors were $5.50$ and
+$6.04\times10^{-4}t$ per site (report `6759958`). The $L=48$ BKT
+dihedral continuation passes energy and $G_1(12)$ and misses
+$G_1(24)$ in both checks (report `6759943`). The 768-update $L=64$
+BKT plain Conv1D scout misses energy and both correlations (report
+`6759975`). All three report jobs completed with exit code `0:0`.
+
+The $L=64$ Mott hybrid continuation passes after 2,048 total updates
+in report `6759961`. Both frozen checks pass $G_1(1)$, $G_1(2)$, and
+$G_1(3)$. Their energy errors are $1.97$ and $1.70\times10^{-4}t$
+per site. With the earlier $L=16$ result, the hybrid now has a passing
+Mott checkpoint at every tested size through $L=64$.
+The baseline $L=64$ Mott DihedralConv1D fit `6759962` started on
+public `campus` after the four hybrid continuation reports completed.
+
+The longer frozen pair verifies the $L=64$ BKT hybrid at 2,062
+parameters on the saved 1,024-update checkpoint. Both checks pass
+energy, $G_1(16)$, and $G_1(32)$. Their energy errors were $8.15$
+and $8.18\times10^{-4}t$ per site, and their $G_1(32)$ errors were
+0.01734 and 0.01726 against the conservative tolerance of 0.02301.
+Report `6759937` completed with exit code `0:0`.
+
+The longer SF $L=48$ pair verifies the 60,551-parameter
+DihedralConv1D checkpoint. The two $G_1(24)$ error intervals were
+$[0.02800,0.03155]$ and $[0.02651,0.03030]$ against the conservative
+tolerance of 0.03237. Energy and $G_1(12)$ pass both checks as well.
+Report `6759934` completed with exit code `0:0` at 12:26 a.m. EST on
+December 10, and the gated SF $L=64$ fit `6759938` started on public
+`campus` at the same parameter count.
+
+The $L=64$ BKT DihedralConv1D fit `6759947` completed 768 updates.
+Frozen replica `6759948_1` completed in 5 hours 26 minutes. Replica
+`6759948_0` reached its six-hour wall limit. Recovery job `6766216`
+archived the incomplete attempt and restarted only that evaluation
+on public `campus-bigmem` with a ten-hour allocation. Report
+`6759949` waits for the recovery. The two pending $L=64$ SF evaluation
+tasks `6759939` were also given ten-hour walls at the same model size.
+
+The restarted BKT evaluation `6766216` finished in 3 hours 13 minutes,
+and report `6759949` completed with exit code `0:0`. At $L=64$, plain
+DihedralConv1D passes energy in both checks. Both $G_1(32)$ errors,
+0.06989 and 0.06578, exceed the tolerance of 0.02301. The $L=64$ Mott
+DihedralConv1D at 14,723 parameters passes both checks after 1,024
+direct-SR updates (report `6759964`). Its energy errors are $6.44$
+and $6.63\times10^{-4}t$ per site, and all three short-range
+correlations pass both evaluations.
+
+The $L=64$ SF DihedralConv1D fit completed its 768 updates. Both
+frozen checks pass energy and $G_1(16)$. The $G_1(32)$ errors were
+0.05405 and 0.04829 against the conservative tolerance of 0.03089,
+so the checkpoint misses the joint target. The two evaluation
+tasks finished in 6 hours 57 minutes and 4 hours 54 minutes. Final
+report `6759940` completed at 3:58 p.m. EST on December 10.
+All eleven final reports exited `0:0`, and the hourly check at
+4:40 p.m. EST found no tracked jobs left in `squeue`.

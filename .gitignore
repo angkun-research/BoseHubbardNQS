@@ -17,3 +17,7 @@ src/__pycache__/
 .venv-docs/
 /site/
 /.cache/
+/slides/
+
+# Generated scaling data, reports, and figures.
+/ScalingStudy/1D/results/

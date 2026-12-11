@@ -23,7 +23,8 @@ and observables.
 - [Batching and CUDA](docs/site/batching.md)
 - [Physics and conventions](docs/site/physics.md)
 - [Benchmarks and limitations](docs/site/benchmarks.md)
-- [1D scaling pilot and MPS baseline](ScalingStudy/1D/README.md)
+- [1D and 2D critical behavior results](docs/site/critical-behavior.md)
+- [1D MPS and NQS capacity scaling](ScalingStudy/1D/README.md)
 - [Documentation website build and GitHub Pages](docs/site/development.md)
 
 ## Start small

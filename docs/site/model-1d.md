@@ -23,6 +23,8 @@ write $v=\operatorname{vec}X$ for the flattened input.
 
 The interaction coefficient here has **no factor of one half**. Match the 2D
 convention with $U_{1D}=U_{2D}/2$; see [physics conventions](physics.md).
+The [1D critical behavior results](critical-behavior.md#1d-bkt-transition)
+use the physical coupling $U_{\mathrm{phys}}=2U_{1D}$.
 
 ## Supported NQS ansatzes
 

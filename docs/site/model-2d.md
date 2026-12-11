@@ -18,6 +18,8 @@ $\sum_i n_i=N_{\mathrm{tot}}$. Omitting `Ly` selects a square; omitting `Ntot`
 selects unit filling. The hopping graph uses unique unordered nearest-neighbor
 edges. Compare dimensions only after matching the
 [interaction and short-axis conventions](physics.md).
+The [2D critical behavior results](critical-behavior.md#2d-transition-in-the-3d-xy-class)
+use periodic square tori and the interaction convention above.
 
 Physical site order is $i=yL_x+x$ with zero-based coordinates. Networks take
 one-hot $X_{ic}=\mathbf1[n_i=c]$ and return $f_\theta(\mathbf n)\in\mathbb R$;

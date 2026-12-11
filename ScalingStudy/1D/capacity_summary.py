@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 
+from dmrg_report import deep_mott_scoring_reference
 from ed_fidelity import print_json, require_compute_node
 from ed_protocol import CONFIRM_SEEDS, PHASES, SCREEN_MODELS, model_cost
 from vmc_targets import compare, read_result
@@ -104,7 +105,9 @@ def seed_evidence(row, model, phase, length, width, path, manifest):
         return dict(evidence, complete=False, diagnostics={}, flags=[])
 
     diagnostics, flags, reference_targets = {}, [], {}
-    required = {"energy_per_site", f"g1_r{length // 4}", f"g1_r{length // 2}"}
+    scoring = manifest.get("reference", {}).get("scoring")
+    distances = scoring["g1_margins"] if scoring else (length // 4, length // 2)
+    required = {"energy_per_site", *(f"g1_r{r}" for r in distances)}
     for evaluation_seed, scores in evaluations.items():
         diagnostics[evaluation_seed] = {}
         for name in sorted(required | scores.keys()):
@@ -142,11 +145,13 @@ def point(path, kind, model, phase, length, width, parameters, source):
     seeds = [seed_evidence(row, model, phase, length, width, path, manifest) for row in source["seeds"]]
     if len({seed["seed"] for seed in seeds}) != len(seeds):
         raise ValueError(f"{path}: duplicate training seed")
+    scoring = manifest.get("reference", {}).get("scoring")
+    criterion = {"g1_distances": sorted(map(int, scoring["g1_margins"]))} if scoring else {}
     return dict(report=str(path), kind=kind, model=model, phase=phase, length=length, width=width,
                 requested_parameters=source.get("requested_parameters"), parameters=parameters, seeds=seeds,
                 reported_status=source["conditional_status"], reported_seed_status_counts=source.get("seed_status_counts"),
                 manifest=manifest_path, reference=source.get("reference"),
-                planned_training=source.get("training_protocol") or manifest.get("training"))
+                planned_training=source.get("training_protocol") or manifest.get("training"), **criterion)
 
 
 def reconcile_seed(versions):
@@ -174,7 +179,8 @@ def reconcile_cohorts(points):
     cohorts = {}
     for index, entry in enumerate(points):
         paths = [(seed["seed"], seed["training_result"]) for seed in entry["seeds"]]
-        key = tuple(sorted(paths)) if paths and all(path for _, path in paths) else index
+        key = (tuple(sorted(paths)), tuple(entry.get("g1_distances", ()))) if paths and all(
+            path for _, path in paths) else index
         cohorts.setdefault(key, []).append(entry)
     return [reconcile_cohort(versions) for versions in cohorts.values()]
 
@@ -217,7 +223,8 @@ def reconcile_cohort(versions):
                   next((version["planned_training"] for version in reversed(versions)
                         if version["planned_training"]), {}))
     protocol = {key: config[key] for key in PROTOCOL_FIELDS if config.get(key) is not None}
-    return dict(**{key: first[key] for key in (*dimensions, "report", "kind", "requested_parameters")},
+    criterion = {"g1_distances": first["g1_distances"]} if "g1_distances" in first else {}
+    return dict(**{key: first[key] for key in (*dimensions, "report", "kind", "requested_parameters")}, **criterion,
                 report_versions=versions, reported_status=versions[-1]["reported_status"], status=outcome, conditional=True,
                 complete_cohort=complete, matched_reference=matched_reference, seed_status_counts=dict(seed_counts),
                 reference_cap=evaluated[0]["reference_cap"] if matched_reference else None,
@@ -259,9 +266,9 @@ def read_points(reports, campaign, input_issues):
 def summarize(points):
     groups = defaultdict(list)
     for entry in points:
-        groups[entry["model"], entry["phase"], entry["length"]].append(entry)
+        groups[entry["model"], entry["phase"], entry["length"], tuple(entry.get("g1_distances", ()))].append(entry)
     rows = []
-    for (model, phase, length), entries in sorted(groups.items()):
+    for (model, phase, length, distances), entries in sorted(groups.items()):
         entries.sort(key=lambda entry: (entry["parameters"], entry["report"]))
         passing = [entry for entry in entries if entry["status"] == "pass"]
         missing = [entry for entry in entries if entry["status"] == "miss"]
@@ -276,6 +283,7 @@ def summarize(points):
         if lower is not None:
             upper_points = [entry for entry in upper_points if any(compatible_endpoints(miss, entry) for miss in lower_points)]
             lower_points = [entry for entry in lower_points if any(compatible_endpoints(entry, passed) for passed in upper_points)]
+        criterion = {"g1_distances": list(distances)} if distances else {}
         rows.append(dict(
             model=model, phase=phase, length=length, smallest_tested_pass=upper, largest_tested_miss_below_pass=lower,
             largest_tested_miss=max(misses, default=None),
@@ -284,7 +292,7 @@ def summarize(points):
             "miss_only" if misses else "unresolved",
             endpoints={"pass": [endpoint(entry) for entry in upper_points],
                        "miss": [endpoint(entry) for entry in lower_points]},
-            points=entries,
+            points=entries, **criterion,
         ))
     return rows
 
@@ -387,6 +395,14 @@ def continuation_point(path):
     if (reference_key != reference["key"] or reference_data[reference_key] != plan["reference"]["data"]
             or any(plan["reference"][key] != reference[key] for key in ("key", "path", "sha256"))):
         raise ValueError("continuation reference differs from its manifest")
+    scoring = reference.get("scoring")
+    if scoring != plan["reference"].get("scoring"):
+        raise ValueError("continuation scoring reference differs from its manifest")
+    if scoring is not None:
+        if (phase != "mott" or scoring != deep_mott_scoring_reference(reference_data[reference_key])
+                or sorted(map(int, scoring["g1_margins"])) != plan["distances"]):
+            raise ValueError("continuation short-range scoring reference differs from the pinned DMRG card")
+        reference_data = {reference_key: scoring}
 
     sources = lineage["source_by_seed"]
     failures = lineage.get("failed_source_by_seed", {})
@@ -519,7 +535,7 @@ def summarize_continuations(reports, issues):
         except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
             issues.append(dict(report=str(path), reason=str(error)))
             continue
-        by_fit[entry["continuation_fit_root"]].append(entry)
+        by_fit[entry["continuation_fit_root"], tuple(entry.get("g1_distances", ()))].append(entry)
     for versions in by_fit.values():
         first = versions[0]
         if any(version["lineage"] != first["lineage"] or version["two_stage_protocol"] != first["two_stage_protocol"]
@@ -546,20 +562,22 @@ def plot(groups, output, title):
     from matplotlib.lines import Line2D
 
     models = sorted({row["model"] for row in groups})
-    phases = [phase for phase in PHASES if any(row["phase"] == phase for row in groups)]
+    phases = sorted({(row["phase"], tuple(row.get("g1_distances", ()))) for row in groups},
+                    key=lambda item: (list(PHASES).index(item[0]), item[1]))
     lengths = sorted({row["length"] for row in groups})
     spacing = min((right - left for left, right in zip(lengths, lengths[1:])), default=1)
     fig, axes = plt.subplots(len(models), len(phases), squeeze=False, sharex=True, sharey=True,
                             figsize=(max(5, 3.4 * len(phases)), 2.5 * len(models) + 1), layout="constrained")
     panels = {(model, phase): axes[i, j] for i, model in enumerate(models) for j, phase in enumerate(phases)}
-    for (model, phase), ax in panels.items():
-        ax.set_title(f"{model} · {phase.upper()}", fontsize=10)
+    for (model, (phase, distances)), ax in panels.items():
+        label = f" · G1({','.join(map(str, distances))})" if distances else ""
+        ax.set_title(f"{model} · {phase.upper()}{label}", fontsize=10)
         ax.set_yscale("log")
         ax.set_xticks(lengths)
         ax.set_xlim(lengths[0] - 0.45 * spacing, lengths[-1] + 0.45 * spacing)
         ax.grid(axis="y", alpha=0.23)
     for group in groups:
-        ax = panels[group["model"], group["phase"]]
+        ax = panels[group["model"], (group["phase"], tuple(group.get("g1_distances", ())))]
         x = group["length"]
         lower, upper = group["largest_tested_miss_below_pass"], group["smallest_tested_pass"]
         if lower is not None:

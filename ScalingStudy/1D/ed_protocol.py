@@ -9,7 +9,9 @@ LEGACY_MODELS = (
     "FCNet", "RBMNet", "Conv1DNet", "Conv1DPoolNet", "TransformerNet",
     "ConvTransformer", "ViTNet",
 )
-SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D", "DihedralConv1D")
+GJ_DIHEDRAL = "GJDihedralConv1D"
+DEFAULT_SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D", "DihedralConv1D")
+SCREEN_MODELS = (*DEFAULT_SCREEN_MODELS, GJ_DIHEDRAL)
 MODELS = (*SCREEN_MODELS, "JastrowNet")
 ATTENTION = ("TransformerNet", "ConvTransformer", "ViTNet")
 BANDS = (2_000, 8_000, 32_000)
@@ -23,6 +25,12 @@ NEAR_MISS = 2e-3
 SCREEN_STEPS = 3_000
 SCREEN_FLOPS = {8: 50_000_000_000_000, 10: 200_000_000_000_000}
 CHECKPOINT_FRACTIONS = (0.1, 0.25, 0.5, 0.75, 1.0)
+
+
+def gj_pair_count(length):
+    if length < 4 or length % 2:
+        raise ValueError("GJDihedralConv1D requires an even ring of at least four sites")
+    return length // 2 - 1
 
 
 def model_cost(arch, length, nmax, width):
@@ -53,14 +61,19 @@ def model_cost(arch, length, nmax, width):
         return conv_params + (3 * width + 1) * width + output_params, (
             conv_flops + 6 * length * width**2 + length * width + 2 * width
         )
-    if arch == "DihedralConv1D":
+    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
         group_params = (6 * width + 1) * width
         group_flops = 12 * length * width**2
         # Shared lift and group kernels run once per orientation. The mean
         # uses 2L terms per channel, followed by one scalar linear readout.
-        return conv_params + 2 * group_params + output_params, (
-            2 * (conv_flops + 2 * group_flops) + 2 * length * width + 2 * width
-        )
+        params = conv_params + 2 * group_params + output_params
+        flops = 2 * (conv_flops + 2 * group_flops) + 2 * length * width + 2 * width
+        if arch == GJ_DIHEDRAL:
+            pairs = gj_pair_count(length)
+            params += pairs + 2  # Onsite and isolated-defect coefficients, plus one per fitted distance.
+            # Density projection, occupation histogram, pair/onsite/count reductions, and scalar readout.
+            flops += 3 * visible + (2 * pairs + 3) * length + 2 * (channels + pairs + 2) + 1
+        return params, flops
 
     flat_params = (length * width + 1) * width + output_params
     flat_flops = 2 * (length * width**2 + width)

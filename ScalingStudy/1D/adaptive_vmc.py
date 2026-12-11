@@ -12,14 +12,15 @@ import sys
 
 sys.dont_write_bytecode = True
 
+from dmrg_report import deep_mott_scoring_reference
 from ed_fidelity import print_json, require_compute_node, runtime_options
-from ed_protocol import CONFIRM_SEEDS, PHASES, model_cost
+from ed_protocol import CONFIRM_SEEDS, GJ_DIHEDRAL, PHASES, model_cost
 import vmc_evaluate
 import vmc_train
 from vmc_targets import compare, read_result
 
 
-MODELS = ("FCNet", "Conv1DNet", "DihedralConv1D")
+MODELS = ("FCNet", "Conv1DNet", "DihedralConv1D", GJ_DIHEDRAL)
 CAP = 1_000_000
 SCREENS = {
     "FCNet": ("ed-l8-screen/FCNet-6653047", "ed-l10-screen/FCNet-split"),
@@ -219,19 +220,33 @@ def continuation_plan(args, plan):
 
 
 def plan_run(args):
+    diagnostic_seed = getattr(args, "diagnostic_seed", None)
+    if diagnostic_seed is not None and not args.diagnostic:
+        raise ValueError("--diagnostic-seed requires --diagnostic")
     root, archive = args.output.resolve(), args.archive.resolve()
     point = match_width(args.model, args.length, args.band)
     reference_path = (args.reference or archive / REFERENCES.get((args.length, args.phase), "dmrg-coverage.json")).resolve()
     raw = reference_path.read_bytes()
     reference_key = f"L{args.length}-U{PHASES[args.phase]:g}-n{vmc_train.NMAX}"
     reference = json.loads(raw).get(reference_key)
-    if not reference or reference["status"] not in ("crossing", "no_certified_crossing_below_reference"):
+    if not reference:
         raise ValueError(f"{reference_path} lacks a scorable {reference_key}; supply a matched --reference")
-    distances = sorted(map(int, reference["g1_margins"]))
-    if not {args.length // 4, args.length // 2}.issubset(distances):
+    reference_record = dict(path=str(reference_path), sha256=hashlib.sha256(raw).hexdigest(),
+                            key=reference_key, data=reference)
+    if args.phase == "mott":
+        reference_record["scoring"] = deep_mott_scoring_reference(reference)
+    elif reference["status"] not in ("crossing", "no_certified_crossing_below_reference"):
+        raise ValueError(f"{reference_path} lacks a scorable {reference_key}; supply a matched --reference")
+    distances = sorted(map(int, reference_record.get("scoring", reference)["g1_margins"]))
+    if args.phase != "mott" and not {args.length // 4, args.length // 2}.issubset(distances):
         raise ValueError("the reference must cover both L/4 and L/2")
-    screens = [str((override or archive / folder / "report.json").resolve())
-               for override, folder in zip((args.screen_l8, args.screen_l10), SCREENS[args.model])]
+    if args.model == GJ_DIHEDRAL:
+        if args.screen_l8 is None or args.screen_l10 is None:
+            raise ValueError(f"{GJ_DIHEDRAL} requires explicit --screen-l8 and --screen-l10 confirmation reports")
+        screens = [str(path.resolve()) for path in (args.screen_l8, args.screen_l10)]
+    else:
+        screens = [str((override or archive / folder / "report.json").resolve())
+                   for override, folder in zip((args.screen_l8, args.screen_l10), SCREENS[args.model])]
     environment = {"cpu": "torch-cpu-6652940", "cuda": "torch-cu124-6658551"}[args.device]
     python = (args.python or archive / environment / "bin/python").absolute()
     if not python.is_file() or not os.access(python, os.X_OK):
@@ -242,7 +257,7 @@ def plan_run(args):
                     "sr_lambda", "sr_lambda_final", "sr_lambda_decay_after", "sr_jacobian_chunk",
                     "sr_workspace_mib", "nonlocal_transfer_fraction", "device", "threads", "chunk_size")
     training = {key: getattr(args, key) for key in train_fields}
-    for key in ("spring_momentum", "spring_step_cap"):
+    for key in ("spring_momentum", "spring_step_cap", "lr_final", "lr_decay_after"):
         value = getattr(args, key, None)
         if value is not None:
             training[key] = value
@@ -265,12 +280,11 @@ def plan_run(args):
             or len(set(args.block_sizes)) != len(args.block_sizes)
             or any(size <= 0 or args.eval_steps % size or args.eval_steps // size < 4 for size in args.block_sizes)):
         raise ValueError("invalid frozen-evaluation schedule; use at least two chains and four complete blocks per chain")
-    seeds = [707] if args.diagnostic else list(CONFIRM_SEEDS)
+    seeds = [707 if diagnostic_seed is None else diagnostic_seed] if args.diagnostic else list(CONFIRM_SEEDS)
     plan = dict(schema_version=1, root=str(root), archive=str(archive), python=str(python), model=args.model,
                 length=args.length, phase=args.phase, requested_parameters=args.band, **point, seeds=seeds,
                 screens=screens, training=training, evaluation=evaluation, distances=distances,
-                reference={"path": str(reference_path), "sha256": hashlib.sha256(raw).hexdigest(),
-                           "key": reference_key, "data": reference})
+                reference=reference_record)
     if getattr(args, "continue_from", None):
         if args.diagnostic or args.init_checkpoint or args.coupling_ramp:
             raise ValueError("--continue-from requires the three-seed plan and cannot combine with another transfer or ramp")
@@ -280,7 +294,13 @@ def plan_run(args):
         raise ValueError("continuation seed bases require --continue-from")
     train_indices = eligible_indices(plan, "train")
     eval_indices = eligible_indices(plan, "eval")
-    _, qualifications, estimate = vmc_train.prepare(training_args(plan, root, plan["seeds"][train_indices[0]]))
+    train_args = training_args(plan, root, plan["seeds"][train_indices[0]])
+    if args.diagnostic:
+        streams = (train_args.seed, train_args.sampler_seed,
+                   *(evaluation_args(plan, root, train_args.seed, pair).seed for pair in eval_indices))
+        if not all(0 <= seed < 2**32 for seed in streams):
+            raise ValueError("diagnostic initialization, sampler and paired evaluation seeds must fit uint32")
+    _, qualifications, estimate = vmc_train.prepare(train_args)
     plan.update(qualification=qualifications, planned_training=estimate)
     if args.init_checkpoint:
         plan["initial_checkpoint_sha256"] = hashlib.sha256(args.init_checkpoint.read_bytes()).hexdigest()
@@ -487,7 +507,7 @@ def summarize_seed(plan, root, index, seed):
             failed = any(evaluation["task"]["status"] == "failed" for evaluation in row["evaluations"])
             return dict(row, status="evaluation_failed" if failed else "evaluation_incomplete")
         reference = plan["reference"]
-        target = compare(results, {reference["key"]: reference["data"]})
+        target = compare(results, {reference["key"]: reference.get("scoring", reference["data"])})
         return dict(row, status=target["status"], target=target)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         return dict(row, status="invalid_artifact", reason=str(error))
@@ -527,7 +547,8 @@ def main():
     plan.add_argument("--phase", choices=PHASES, required=True)
     plan.add_argument("--model", choices=MODELS, required=True)
     plan.add_argument("--band", type=int, required=True)
-    plan.add_argument("--diagnostic", action="store_true", help="use only seed 707 without a cohort decision")
+    plan.add_argument("--diagnostic", action="store_true", help="use one seed without a cohort decision")
+    plan.add_argument("--diagnostic-seed", type=int, metavar="SEED", help="training seed for --diagnostic (default: 707)")
     for option in ("reference", "screen-l8", "screen-l10", "python", "init-checkpoint"):
         plan.add_argument(f"--{option}", type=Path)
     plan.add_argument("--continue-from", type=Path, help="original completed three-seed adaptive root (Slurm only)")
@@ -537,6 +558,8 @@ def main():
     plan.add_argument("--spring-momentum", type=float)
     plan.add_argument("--spring-step-cap", type=float)
     plan.add_argument("--lr", type=float, required=True)
+    plan.add_argument("--lr-final", type=float, help="optional final step size for direct SR")
+    plan.add_argument("--lr-decay-after", type=int, help="last update at the initial direct-SR step size")
     plan.add_argument("--steps", type=int, required=True)
     for option in ("sr-lambda", "sr-lambda-final", "nonlocal-transfer-fraction"):
         plan.add_argument(f"--{option}", type=float)
