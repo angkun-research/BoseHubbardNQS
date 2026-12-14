@@ -12,7 +12,7 @@ from scipy.stats import t as student_t
 import torch
 
 from ed_fit import build_model, configure_runtime
-from ed_protocol import ATTENTION, MODELS, PHASES
+from ed_protocol import ATTENTION, MODELS, PHASES, validate_gj_width
 from ed_vmc_bridge import LENGTHS as BRIDGE_LENGTHS, NMAX as BRIDGE_NMAX, model_config as bridge_model_config
 from vmc_utils_gpu import Obtain_Sampling_batch_gpu, _log_amplitudes, generate_initial_state
 
@@ -40,6 +40,7 @@ def load_frozen_model(config, device):
         raise ValueError("unsupported checkpoint architecture or model width")
     if arch == "JastrowNet" and width != 1:
         raise ValueError("the fixed-capacity Jastrow checkpoint must use width 1")
+    validate_gj_width(arch, width)
     # Preserve existing validation for ED/bridge artifacts. Larger checkpoints use
     # the same embedded format without the small-ring screen's parameter cap.
     if ("best" in checkpoint or "exact_score" in checkpoint) and arch != "JastrowNet" and (

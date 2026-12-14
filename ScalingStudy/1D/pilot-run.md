@@ -72,7 +72,7 @@ verify outcomes.
 Preview job 6653336 completed with exit code 0 and produced
 `dmrg-preview-6653336.json` and `dmrg-preview-6653336.pdf`.
 These are threshold brackets over tested caps at the selected energy and
-correlation tolerances. See the [final bracket table](README.md#mps-baseline)
+correlation tolerances. See the [final bracket table](README.md#historical-mps-baseline)
 for the resolved values after the additional cap and sweep checks.
 
 | Ring length | Superfluid | BKT | Mott insulator |
@@ -2557,3 +2557,41 @@ tasks finished in 6 hours 57 minutes and 4 hours 54 minutes. Final
 report `6759940` completed at 3:58 p.m. EST on December 10.
 All eleven final reports exited `0:0`, and the hourly check at
 4:40 p.m. EST found no tracked jobs left in `squeue`.
+
+## December 13 translation-only convolution and standalone GJ
+
+TranslationConv1D passed at $L=16,24,32$ with 75, 470, and 1,002
+parameters in the superfluid and 585, 1,002, and 30,292 in BKT. Deep Mott
+passed at $L=16,24,32,48,64$ with 14,430 parameters. The last pass used
+two 32,768-step frozen evaluations (job `6784296`).
+
+| Gapless cell | 240,175 parameters | 999,167 parameters at the cutoff |
+| --- | --- | --- |
+| Superfluid $L=48$ | Unresolved on $G_1(24)$ | Unresolved on $G_1(24)$ |
+| Superfluid $L=64$ | Missed $G_1(32)$ | 1,024-update fit complete. Evaluations cancelled at the cutoff. |
+| BKT $L=48$ | Missed $G_1(24)$ | Missed $G_1(24)$ in both evaluations |
+| BKT $L=64$ | Missed $G_1(32)$ | The fit and its continuation reached their wall-time limits. Latest saved weights are at 896 cumulative updates. |
+
+At both $L=48$ ceiling points, energy per site and $G_1(12)$ passed in
+both frozen evaluations. The BKT $L=48$ ceiling report is from job
+`6788359`. Superfluid $L=64$ training job `6788360` wrote the
+1,024-update checkpoint. Evaluation job `6788809` was cancelled at
+10 p.m. EST on December 13. BKT $L=64$ job `6789643` reached update
+1,007 and saved weights through update 768. Continuation job
+`6792539` inherited those weights, refreshed the walker seed, and
+saved another 128 updates. Its dependent evaluation was cancelled by
+Slurm after the timeout. The original dependent evaluation `6789644`
+was cancelled from hold at 11:04 p.m. EST on December 13, leaving the
+Slurm queue empty. The superfluid checkpoint needs two fresh frozen evaluations.
+The BKT checkpoint needs 128 more updates before its two evaluations.
+The trial and comparison files are in the Lustre campaign
+`translation-conv-capacity-20261212.vqWzSP/`.
+
+The standalone GJ fits with the isolated-defect term had no verified VMC
+pass. Energy missed for $L=24,32,48,64$ in the superfluid and for
+$L=16,24,32,48,64$ in BKT and deep Mott. The superfluid $L=16$ VMC
+energy remained unresolved. The smallest exact-energy miss was $L=10$
+in the superfluid, where $L=8$ passed, and $L=4$ in both BKT and deep
+Mott. The $L=4$ energy errors were $0.00322t$ and $0.00740t$ per site,
+respectively. The original reports are in the Lustre campaign
+`translation-gj-scaling.inFbJP/`.

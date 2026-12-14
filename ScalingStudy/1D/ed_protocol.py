@@ -10,9 +10,12 @@ LEGACY_MODELS = (
     "ConvTransformer", "ViTNet",
 )
 GJ_DIHEDRAL = "GJDihedralConv1D"
+GUTZWILLER_JASTROW = "GutzwillerJastrow"
+TRANSLATION_CONV = "TranslationConv1D"
 DEFAULT_SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D", "DihedralConv1D")
-SCREEN_MODELS = (*DEFAULT_SCREEN_MODELS, GJ_DIHEDRAL)
+SCREEN_MODELS = (*DEFAULT_SCREEN_MODELS, GJ_DIHEDRAL, GUTZWILLER_JASTROW, TRANSLATION_CONV)
 MODELS = (*SCREEN_MODELS, "JastrowNet")
+FIXED_WIDTH_MODELS = ("JastrowNet", GUTZWILLER_JASTROW)
 ATTENTION = ("TransformerNet", "ConvTransformer", "ViTNet")
 BANDS = (2_000, 8_000, 32_000)
 PARAMETER_CAP = BANDS[-1]
@@ -29,8 +32,13 @@ CHECKPOINT_FRACTIONS = (0.1, 0.25, 0.5, 0.75, 1.0)
 
 def gj_pair_count(length):
     if length < 4 or length % 2:
-        raise ValueError("GJDihedralConv1D requires an even ring of at least four sites")
+        raise ValueError("the Gutzwiller–Jastrow terms require an even ring of at least four sites")
     return length // 2 - 1
+
+
+def validate_gj_width(arch, width):
+    if arch == GUTZWILLER_JASTROW and width != 1:
+        raise ValueError("GutzwillerJastrow requires the fixed width marker 1")
 
 
 def model_cost(arch, length, nmax, width):
@@ -41,6 +49,15 @@ def model_cost(arch, length, nmax, width):
     """
     channels = nmax + 1
     visible = length * channels
+    if arch in (GUTZWILLER_JASTROW, GJ_DIHEDRAL):
+        pairs = gj_pair_count(length)
+        gj_params = pairs + 2
+        # Density projection, occupation histogram, pair/onsite/count reductions, and scalar readout.
+        gj_flops = 3 * visible + (2 * pairs + 3) * length + 2 * (channels + pairs + 2) + 1
+        if arch == GUTZWILLER_JASTROW:
+            return gj_params, gj_flops
+        cnn_params, cnn_flops = model_cost("DihedralConv1D", length, nmax, width)
+        return gj_params + cnn_params, gj_flops + cnn_flops
     if arch == "JastrowNet":
         return channels + (length // 2 + 1) * channels**2, 2 * visible + length * (length + 1) // 2
     if arch == "RBMNet":
@@ -57,22 +74,18 @@ def model_cost(arch, length, nmax, width):
         return conv_params + 2 * (3 * width + 1) * width + (width + 1) * width + output_params, (
             conv_flops + 6 * (length // 2 + length // 4) * width**2 + 2 * (width**2 + width)
         )
-    if arch == "InvariantConv1D":
-        return conv_params + (3 * width + 1) * width + output_params, (
-            conv_flops + 6 * length * width**2 + length * width + 2 * width
+    if arch in ("InvariantConv1D", TRANSLATION_CONV):
+        hidden_convolutions = 2 if arch == TRANSLATION_CONV else 1
+        return conv_params + hidden_convolutions * (3 * width + 1) * width + output_params, (
+            conv_flops + hidden_convolutions * 6 * length * width**2 + length * width + 2 * width
         )
-    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
+    if arch == "DihedralConv1D":
         group_params = (6 * width + 1) * width
         group_flops = 12 * length * width**2
         # Shared lift and group kernels run once per orientation. The mean
         # uses 2L terms per channel, followed by one scalar linear readout.
         params = conv_params + 2 * group_params + output_params
         flops = 2 * (conv_flops + 2 * group_flops) + 2 * length * width + 2 * width
-        if arch == GJ_DIHEDRAL:
-            pairs = gj_pair_count(length)
-            params += pairs + 2  # Onsite and isolated-defect coefficients, plus one per fitted distance.
-            # Density projection, occupation histogram, pair/onsite/count reductions, and scalar readout.
-            flops += 3 * visible + (2 * pairs + 3) * length + 2 * (channels + pairs + 2) + 1
         return params, flops
 
     flat_params = (length * width + 1) * width + output_params
@@ -98,6 +111,8 @@ def attention_flops(tokens, width):
 
 
 def width_for_band(arch, length, nmax, band):
+    if arch == GUTZWILLER_JASTROW:
+        return None
     increment = 4 if arch in ATTENTION else 1
     options = []
     for width in range(increment, PARAMETER_CAP + 1, increment):
@@ -136,8 +151,9 @@ def tuning_trials(architectures, options, output_root):
     length, nmax = options["length"], options["nmax"]
     for arch in architectures:
         prior_widths = set()
-        for band in BANDS:
-            width = width_for_band(arch, length, nmax, band)
+        bands = (None,) if arch == GUTZWILLER_JASTROW else BANDS
+        for band in bands:
+            width = 1 if band is None else width_for_band(arch, length, nmax, band)
             if width is None or width in prior_widths:
                 unavailable.append({"arch": arch, "band": band, "reason": "no distinct width within cap"})
                 continue
@@ -145,7 +161,8 @@ def tuning_trials(architectures, options, output_root):
             for lr in LEARNING_RATES:
                 base = dict(options, arch=arch, width=width, band=band, lr=lr, seed=TUNING_SEED,
                             max_steps=SCREEN_STEPS // 4, max_flops=SCREEN_FLOPS[length] // 4)
-                trials.extend(phase_trials(base, output_root / arch / f"band-{band}" / f"lr-{lr:g}"))
+                size_dir = "fixed" if band is None else f"band-{band}"
+                trials.extend(phase_trials(base, output_root / arch / size_dir / f"lr-{lr:g}"))
     return trials, unavailable
 
 

@@ -14,13 +14,13 @@ sys.dont_write_bytecode = True
 
 from dmrg_report import deep_mott_scoring_reference
 from ed_fidelity import print_json, require_compute_node, runtime_options
-from ed_protocol import CONFIRM_SEEDS, GJ_DIHEDRAL, PHASES, model_cost
+from ed_protocol import CONFIRM_SEEDS, GJ_DIHEDRAL, GUTZWILLER_JASTROW, PHASES, TRANSLATION_CONV, model_cost
 import vmc_evaluate
 import vmc_train
 from vmc_targets import compare, read_result
 
 
-MODELS = ("FCNet", "Conv1DNet", "DihedralConv1D", GJ_DIHEDRAL)
+MODELS = ("FCNet", "Conv1DNet", "DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW, TRANSLATION_CONV)
 CAP = 1_000_000
 SCREENS = {
     "FCNet": ("ed-l8-screen/FCNet-6653047", "ed-l10-screen/FCNet-split"),
@@ -39,6 +39,9 @@ REFERENCES = {
 def match_width(model, length, band):
     if not 1 <= band <= CAP:
         raise ValueError(f"choose a parameter band in [1, {CAP}]")
+    if model == GUTZWILLER_JASTROW:
+        parameters, flops = model_cost(model, length, vmc_train.NMAX, 1)
+        return dict(width=1, parameters=parameters, forward_flops=flops)
     width, before = 1, None
     while True:
         parameters, flops = model_cost(model, length, vmc_train.NMAX, width)
@@ -68,7 +71,7 @@ def training_args(plan, root, seed):
     options = dict(plan["training"], arch=plan["model"], width=plan["width"], length=plan["length"],
                    phase=plan["phase"], seed=seed, sampler_seed=10_000 + seed,
                    output=fit_dir(root, seed), dry_run=False)
-    options["screen_l8"], options["screen_l10"] = map(Path, plan["screens"])
+    options["screen_l8"], options["screen_l10"] = (Path(path) if path is not None else None for path in plan["screens"])
     if "continuation" in plan:
         source = plan["continuation"]["source_by_seed"][str(seed)]
         options.update(init_checkpoint=source["checkpoint"]["path"], sampler_seed=source["continuation_sampler_seed"])
@@ -223,8 +226,14 @@ def plan_run(args):
     diagnostic_seed = getattr(args, "diagnostic_seed", None)
     if diagnostic_seed is not None and not args.diagnostic:
         raise ValueError("--diagnostic-seed requires --diagnostic")
+    allow_unqualified = vmc_train.allow_unqualified_diagnostic(args, args.model)
     root, archive = args.output.resolve(), args.archive.resolve()
-    point = match_width(args.model, args.length, args.band)
+    band = args.band
+    if band is None:
+        if args.model != GUTZWILLER_JASTROW:
+            raise ValueError("--band is required for width-adjustable models")
+        band = model_cost(args.model, args.length, vmc_train.NMAX, 1)[0]
+    point = match_width(args.model, args.length, band)
     reference_path = (args.reference or archive / REFERENCES.get((args.length, args.phase), "dmrg-coverage.json")).resolve()
     raw = reference_path.read_bytes()
     reference_key = f"L{args.length}-U{PHASES[args.phase]:g}-n{vmc_train.NMAX}"
@@ -240,13 +249,14 @@ def plan_run(args):
     distances = sorted(map(int, reference_record.get("scoring", reference)["g1_margins"]))
     if args.phase != "mott" and not {args.length // 4, args.length // 2}.issubset(distances):
         raise ValueError("the reference must cover both L/4 and L/2")
-    if args.model == GJ_DIHEDRAL:
-        if args.screen_l8 is None or args.screen_l10 is None:
-            raise ValueError(f"{GJ_DIHEDRAL} requires explicit --screen-l8 and --screen-l10 confirmation reports")
-        screens = [str(path.resolve()) for path in (args.screen_l8, args.screen_l10)]
+    screen_overrides = (args.screen_l8, args.screen_l10)
+    if args.model not in SCREENS:
+        if not allow_unqualified and None in screen_overrides:
+            raise ValueError(f"{args.model} requires explicit --screen-l8 and --screen-l10 confirmation reports")
+        screens = [str(path.resolve()) if path is not None else None for path in screen_overrides]
     else:
         screens = [str((override or archive / folder / "report.json").resolve())
-                   for override, folder in zip((args.screen_l8, args.screen_l10), SCREENS[args.model])]
+                   for override, folder in zip(screen_overrides, SCREENS[args.model])]
     environment = {"cpu": "torch-cpu-6652940", "cuda": "torch-cu124-6658551"}[args.device]
     python = (args.python or archive / environment / "bin/python").absolute()
     if not python.is_file() or not os.access(python, os.X_OK):
@@ -257,6 +267,8 @@ def plan_run(args):
                     "sr_lambda", "sr_lambda_final", "sr_lambda_decay_after", "sr_jacobian_chunk",
                     "sr_workspace_mib", "nonlocal_transfer_fraction", "device", "threads", "chunk_size")
     training = {key: getattr(args, key) for key in train_fields}
+    if allow_unqualified:
+        training.update(diagnostic=True, allow_unqualified=True)
     for key in ("spring_momentum", "spring_step_cap", "lr_final", "lr_decay_after"):
         value = getattr(args, key, None)
         if value is not None:
@@ -282,7 +294,7 @@ def plan_run(args):
         raise ValueError("invalid frozen-evaluation schedule; use at least two chains and four complete blocks per chain")
     seeds = [707 if diagnostic_seed is None else diagnostic_seed] if args.diagnostic else list(CONFIRM_SEEDS)
     plan = dict(schema_version=1, root=str(root), archive=str(archive), python=str(python), model=args.model,
-                length=args.length, phase=args.phase, requested_parameters=args.band, **point, seeds=seeds,
+                length=args.length, phase=args.phase, requested_parameters=band, **point, seeds=seeds,
                 screens=screens, training=training, evaluation=evaluation, distances=distances,
                 reference=reference_record)
     if getattr(args, "continue_from", None):
@@ -306,8 +318,10 @@ def plan_run(args):
         plan["initial_checkpoint_sha256"] = hashlib.sha256(args.init_checkpoint.read_bytes()).hexdigest()
     root.mkdir(parents=True, exist_ok=False)
     write_json(root / "manifest.json", plan)
-    summary = dict(manifest=str(root / "manifest.json"), requested_parameters=args.band, **point,
+    summary = dict(manifest=str(root / "manifest.json"), requested_parameters=band, **point,
                    train_tasks=len(train_indices), evaluation_tasks=len(eval_indices))
+    if allow_unqualified:
+        summary.update(qualification=qualifications, exclude_from_cold_start_capacity=True)
     if "continuation" in plan:
         summary.update(train_array=",".join(map(str, train_indices)), eval_array=",".join(map(str, eval_indices)),
                        cohort_size=len(plan["seeds"]))
@@ -532,6 +546,8 @@ def report(plan, root):
                    conditional_status=outcome, seed_status_counts=counts, seeds=rows)
     if "continuation" in plan:
         summary.update(continuation=plan["continuation"], exclude_from_cold_start_capacity=True)
+    if plan["training"].get("allow_unqualified"):
+        summary.update(qualification_override=True, exclude_from_cold_start_capacity=True)
     if plan["training"]["optimizer"] == "spring":
         summary["training_protocol"] = plan["training"]
     print_json(summary)
@@ -546,8 +562,9 @@ def main():
     plan.add_argument("--length", type=int, choices=vmc_train.LENGTHS, required=True)
     plan.add_argument("--phase", choices=PHASES, required=True)
     plan.add_argument("--model", choices=MODELS, required=True)
-    plan.add_argument("--band", type=int, required=True)
+    plan.add_argument("--band", type=int, help="target parameter count; optional for GutzwillerJastrow")
     plan.add_argument("--diagnostic", action="store_true", help="use one seed without a cohort decision")
+    plan.add_argument("--allow-unqualified", action="store_true", help="allow targeted diagnostics for the two new arms")
     plan.add_argument("--diagnostic-seed", type=int, metavar="SEED", help="training seed for --diagnostic (default: 707)")
     for option in ("reference", "screen-l8", "screen-l10", "python", "init-checkpoint"):
         plan.add_argument(f"--{option}", type=Path)

@@ -32,39 +32,45 @@ measurement is retained as a decay diagnostic.
 [Protocol changes](pilot-run.md#december-7-deep-mott-convergence-criterion) ·
 [Target implementation](vmc_targets.py)
 
-## Largest verified NQS rings
+## Verified NQS results
 
-Each entry gives the largest passing size and the smallest passing parameter
-count observed there through December 10, 2026.
+Each entry gives the largest passing ring and the smallest parameter count
+observed to pass there as of December 13, 2026. The passing counts are upper
+bounds under the tested training budgets.
 
 | Model | Superfluid | BKT | Deep Mott |
 | --- | --- | --- | --- |
 | FCNet | $L=32$, 239,625 | $L=16$, 4,005 | No verified pass |
 | Plain Conv1D | $L=64$, 239,609 | $L=48$, 236,881 | No verified pass |
+| Translation-only Conv1D | $L=32$, 1,002 | $L=32$, 30,292 | $L=64$, 14,430 |
 | DihedralConv1D | $L=48$, 60,551 | $L=32$, 30,038 | $L=64$, 14,723 |
 | Gutzwiller–Jastrow × DihedralConv1D | $L=64$, 2,062 | $L=64$, 2,062 | $L=64$, 2,062 |
 
-The width-12 hybrid passed at all tested sizes in all three phases. The
-deep-Mott hybrid passes at $L=24,32,48,64$ followed 2,048 total SR updates.
-At $L=64$ the plain dihedral fits missed $G_1(32)$ in both gapless phases.
-The larger Mott FCNet and plain Conv1D runs produced a mix of target misses,
-numerical failures, and an unresolved evaluation. These outcomes describe
-the attempted budgets. Passing counts are upper bounds on the capacity
-required, and the tested budgets vary across models.
-[Final follow-up](pilot-run.md#december-9-size-scaling-follow-up)
+The width-12 hybrid passed at all tested sizes in all three phases. Its
+deep-Mott passes at $L=24,32,48,64$ used 2,048 SR updates. DihedralConv1D
+missed $G_1(32)$ at $L=64$ in both gapless phases.
+[Baseline follow-up](pilot-run.md#december-9-size-scaling-follow-up)
+
+The translation-only control uses three circular convolutions with dilations
+1, 2, and 4 followed by global mean pooling. It shares the dihedral trunk's
+15-site receptive field. At 999,167 parameters, BKT $L=48$ missed $G_1(24)$
+and superfluid $L=48$ remained unresolved on the same observable. The
+superfluid $L=64$ fit completed training at the ceiling. The BKT $L=64$
+fit has a checkpoint at 896 cumulative updates. Both points await a
+complete pair of ceiling evaluations.
+[Parameter sweep and maintenance status](pilot-run.md#december-13-translation-only-convolution-and-standalone-gj)
 
 ## Standalone Gutzwiller–Jastrow
 
-At $L=8,10$, exact-energy fits of the fixed-number condensate with onsite
-Gutzwiller, distance-resolved Jastrow, and isolated-defect terms were compared
-against ED. The standalone state passed the superfluid test at $L=8$ and
-missed the $L=10$ energy tolerance by $8.75\times10^{-6}t$ per site. At BKT
-it passed the two tested correlations, with energy errors of $0.00396t$
-and $0.00414t$ per site. In deep Mott it missed energy and $G_1(3)$ at both
-sizes. With the classical coefficients fixed, the CNN correction brought
-the small-ring fits within the joint targets after training. Standalone
-Gutzwiller–Jastrow remains untested in the $L=16$–$64$ VMC sweep.
-[Standalone and hybrid benchmarks](pilot-run.md#december-7-larger-size-cnn-and-non-neural-variational-baseline)
+The fixed-number condensate includes onsite Gutzwiller, distance-resolved
+Jastrow, and isolated-defect terms. In exact-energy fits it passed in the
+superfluid at $L=8$ and narrowly missed the energy tolerance at $L=10$.
+In BKT and deep Mott, the energy missed even at $L=4$.
+
+In VMC, standalone GJ missed the energy target at $L=16,24,32,48,64$ in BKT
+and deep Mott. In the superfluid, both correlations passed at all tested
+sizes, while energy missed at $L=24,32,48,64$ and remained unresolved at
+$L=16$. [Run details](pilot-run.md#december-13-translation-only-convolution-and-standalone-gj)
 
 ## Historical MPS baseline
 

@@ -53,8 +53,8 @@ verify completion.
 
 ## Parameter sweeps
 
-The December 2 sweep uses FCNet, Conv1DNet, and DihedralConv1D with
-at most 1,000,000 trainable parameters each. The
+The capacity sweep caps FCNet, Conv1DNet, DihedralConv1D, and the later
+TranslationConv1D control at 1,000,000 trainable parameters each. The
 [run ledger](pilot-run.md#capacity-sweep-with-a-one-million-parameter-ceiling)
 records job IDs, recipes, and the measured brackets.
 
@@ -71,16 +71,26 @@ python -B "$repo/ScalingStudy/1D/adaptive_vmc.py" plan \
   --retain-every 16 --threads 3
 ```
 
-Use
-`--device cuda --eval-device cpu` when the fit and frozen evaluations
-run in separate GPU and CPU allocations.
+For the translation-only control use `--model TranslationConv1D` and pass
+its own `--screen-l8`, `--screen-l10`, and matched `--reference` files.
+`--band 1000000` selects width 406 with 999,167 parameters at `Nmax=6`.
+The ceiling runs used direct SR with 512 walkers and eight draws per walker
+per update. The float64 SR Jacobian requires about 31 GiB at that width.
+For the one-seed comparison use `--diagnostic --diagnostic-seed 707`, train
+index 0, and frozen evaluation indices 0 and 1.
 
-Submit [the launcher](adaptive-vmc.sbatch) as a three-task
-`fit-eval` array using the absolute checkout, the point directory,
-and the stage as its arguments. For split execution, use `train`
-with indices 0–2 and `eval` with indices 0–5. Run the `report`
-stage after the array terminates. Reports retain numerical failures,
-independent frozen evaluations, and per-observable scores.
+For the standalone Gutzwiller–Jastrow control, use `--model GutzwillerJastrow`.
+The archived standalone tests used `--diagnostic --allow-unqualified` to
+evaluate the fixed parameterization with its ED gate status recorded.
+
+Pass the absolute checkout, point directory, and stage to the
+[Slurm launcher](adaptive-vmc.sbatch). Use index 0 for a one-seed
+`fit-eval` plan or indices 0–2 for the three-seed plan. With separate
+allocations, use `train` at those same indices and `eval` at indices
+0–1 or 0–5, respectively, after training. Use `--device cuda --eval-device cpu`
+to train on a GPU and evaluate on CPUs. Run `report` after evaluation.
+Reports retain numerical failures, independent frozen evaluations,
+and per-observable scores.
 [The capacity summary](capacity_summary.py) turns verified reports
 into a PDF and JSON with cold-start brackets at each update budget.
 

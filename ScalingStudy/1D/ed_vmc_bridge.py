@@ -19,7 +19,7 @@ import sys
 sys.dont_write_bytecode = True
 
 from ed_fidelity import REPO, print_json, require_compute_node, runtime_options, source_provenance
-from ed_protocol import ATTENTION, PARAMETER_CAP, PHASES, SCREEN_MODELS, model_cost, sector_dimension
+from ed_protocol import ATTENTION, PARAMETER_CAP, PHASES, SCREEN_MODELS, model_cost, sector_dimension, validate_gj_width
 
 
 NMAX = 6
@@ -34,6 +34,7 @@ def model_config(settings):
         raise ValueError("the bridge uses L=6, 8 or 10, inclusive Nmax=6 and a study phase")
     if arch not in SCREEN_MODELS or type(width) is not int or width <= 0:
         raise ValueError("select a supported adjustable model and positive integer width")
+    validate_gj_width(arch, width)
     if arch in ATTENTION and width % 4:
         raise ValueError("attention widths must be divisible by four")
     if type(config["seed"]) is not int or not 0 <= config["seed"] < 2**32:

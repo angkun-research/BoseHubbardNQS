@@ -15,7 +15,10 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ed_protocol import ATTENTION, CHECKPOINT_FRACTIONS, GATE, GJ_DIHEDRAL, PHASES, TIGHT_TARGET, gj_pair_count
+from ed_protocol import (
+    ATTENTION, CHECKPOINT_FRACTIONS, GATE, GJ_DIHEDRAL, GUTZWILLER_JASTROW, PHASES, TIGHT_TARGET,
+    TRANSLATION_CONV, gj_pair_count, validate_gj_width,
+)
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -81,16 +84,26 @@ class FixedSector:
 class InvariantConv1D(nn.Module):
     """Circular stride-one convolutions and a translation-invariant readout."""
 
+    dilations = (1, 1)
+
     def __init__(self, channels, width):
         super().__init__()
-        self.features = nn.Sequential(
-            nn.Conv1d(channels, width, 3, padding=1, padding_mode="circular"), nn.SiLU(),
-            nn.Conv1d(width, width, 3, padding=1, padding_mode="circular"), nn.SiLU(),
-        )
+        layers = []
+        for dilation in self.dilations:
+            layers.extend((nn.Conv1d(channels, width, 3, dilation=dilation, padding=dilation,
+                                     padding_mode="circular"), nn.SiLU()))
+            channels = width
+        self.features = nn.Sequential(*layers)
         self.readout = nn.Linear(width, 1)
 
     def forward(self, configurations):
         return self.readout(self.features(configurations.transpose(1, 2)).mean(dim=-1)).squeeze(-1)
+
+
+class TranslationConv1D(InvariantConv1D):
+    """Size-independent circular CNN with the dihedral trunk's receptive field."""
+
+    dilations = (1, 2, 4)
 
 
 class DihedralConv1D(nn.Module):
@@ -128,27 +141,23 @@ class DihedralConv1D(nn.Module):
         return self.readout(self.site_features(configurations).mean(dim=(1, 3))).squeeze(-1)
 
 
-class GJDihedralConv1D(DihedralConv1D):
-    """Fixed-number condensate times a trainable Jastrow and dihedral CNN residual."""
-
-    def __init__(self, length, channels, width):
+class _GutzwillerJastrowTerms:
+    def init_jastrow(self, length, channels, template):
         pairs = gj_pair_count(length)
-        super().__init__(channels, width)
-        self.onsite_coefficient = nn.Parameter(self.readout.weight.new_zeros(()))
-        self.pair_coefficients = nn.Parameter(self.readout.weight.new_zeros((pairs,)))
-        self.isolated_coefficient = nn.Parameter(self.readout.weight.new_zeros(()))
-        nn.init.zeros_(self.readout.weight)
-        nn.init.zeros_(self.readout.bias)
+        self.onsite_coefficient = nn.Parameter(template.new_zeros(()))
+        self.pair_coefficients = nn.Parameter(template.new_zeros((pairs,)))
+        self.isolated_coefficient = nn.Parameter(template.new_zeros(()))
         self.register_buffer("centered_occupations",
-                             torch.arange(channels, dtype=self.readout.weight.dtype) - 1, persistent=False)
-        self.register_buffer("condensate_by_occupation",
-                             self.readout.weight.new_tensor([-0.5 * math.lgamma(n + 1) for n in range(channels)]),
+                             torch.arange(channels, dtype=template.dtype, device=template.device) - 1,
                              persistent=False)
-        sites = torch.arange(length)
-        distances = torch.arange(1, pairs + 1)[:, None]
+        self.register_buffer("condensate_by_occupation",
+                             template.new_tensor([-0.5 * math.lgamma(n + 1) for n in range(channels)]),
+                             persistent=False)
+        sites = torch.arange(length, device=template.device)
+        distances = torch.arange(1, pairs + 1, device=template.device)[:, None]
         self.register_buffer("pair_sites", (sites + distances) % length, persistent=False)
 
-    def forward(self, configurations):
+    def jastrow_log_amplitude(self, configurations):
         # The occupation histogram makes the condensate independent of site ordering.
         condensate = configurations.sum(dim=-2) @ self.condensate_by_occupation
         density = configurations @ self.centered_occupations
@@ -160,16 +169,45 @@ class GJDihedralConv1D(DihedralConv1D):
         isolated_holes = holes & ~(excess.roll(1, -1) | excess.roll(-1, -1))
         isolated = -(isolated_excess | isolated_holes).sum(dim=-1)
         return (condensate + self.onsite_coefficient * onsite + pairs @ self.pair_coefficients
-                + self.isolated_coefficient * isolated + super().forward(configurations))
+                + self.isolated_coefficient * isolated)
+
+
+class GutzwillerJastrow(_GutzwillerJastrowTerms, nn.Module):
+    """Fixed-number condensate times the classical factor from GJDihedralConv1D."""
+
+    def __init__(self, length, channels):
+        super().__init__()
+        self.init_jastrow(length, channels, torch.empty(()))
+
+    def forward(self, configurations):
+        return self.jastrow_log_amplitude(configurations)
+
+
+class GJDihedralConv1D(_GutzwillerJastrowTerms, DihedralConv1D):
+    """Fixed-number condensate times a trainable Jastrow and dihedral CNN residual."""
+
+    def __init__(self, length, channels, width):
+        super().__init__(channels, width)
+        self.init_jastrow(length, channels, self.readout.weight)
+        nn.init.zeros_(self.readout.weight)
+        nn.init.zeros_(self.readout.bias)
+
+    def forward(self, configurations):
+        return self.jastrow_log_amplitude(configurations) + super().forward(configurations)
 
 
 def build_model(arch, length, nmax, width):
     if arch == "InvariantConv1D":
         return InvariantConv1D(nmax + 1, width)
+    if arch == TRANSLATION_CONV:
+        return TranslationConv1D(nmax + 1, width)
     if arch == "DihedralConv1D":
         return DihedralConv1D(nmax + 1, width)
     if arch == GJ_DIHEDRAL:
         return GJDihedralConv1D(length, nmax + 1, width)
+    if arch == GUTZWILLER_JASTROW:
+        validate_gj_width(arch, width)
+        return GutzwillerJastrow(length, nmax + 1)
     constructor = getattr(legacy_models, arch)
     model = constructor(length, nmax + 1, width) if arch != "JastrowNet" else constructor(length, nmax + 1)
     for module in model.modules():
@@ -301,7 +339,8 @@ def fit(config, estimate):
     initial_translation = translation_error(model, basis, channels)
     fit_started = time.perf_counter()
     sanity_seconds = 0.0
-    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
+    reflection_invariant = arch in ("DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW)
+    if reflection_invariant or arch == TRANSLATION_CONV:
         initial_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
     for step in range(steps_allowed + 1):
         logits = log_amplitudes(model, chunks, channels)
@@ -341,7 +380,9 @@ def fit(config, estimate):
     training_seconds = time.perf_counter() - fit_started
     model.load_state_dict(best_state)
     best_translation = translation_error(model, basis, channels)
-    if arch in ("InvariantConv1D", "DihedralConv1D", GJ_DIHEDRAL) and max(initial_translation, best_translation) > 1e-5:
+    if (reflection_invariant or arch in ("InvariantConv1D", TRANSLATION_CONV)) and max(
+        initial_translation, best_translation
+    ) > 1e-5:
         raise RuntimeError("the invariant model has an unexpected cyclic translation error")
     _, _, psi = fidelity_terms(best_logits, logref)
     unused = channels**2 if arch == "JastrowNet" else 0
@@ -364,9 +405,9 @@ def fit(config, estimate):
                     "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None},
         "cost": dict(estimate, extra_terminal_score_flops_estimate=estimate["estimated_flops_per_score"]),
     }
-    if arch in ("DihedralConv1D", GJ_DIHEDRAL):
+    if reflection_invariant or arch == TRANSLATION_CONV:
         best_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
-        if max(initial_reflection, best_reflection) > 1e-5:
-            raise RuntimeError("the dihedral model has an unexpected reflection error")
+        if reflection_invariant and max(initial_reflection, best_reflection) > 1e-5:
+            raise RuntimeError("the reflection-invariant model has an unexpected reflection error")
         result["reflection_max_abs_logdiff"] = {"initial": initial_reflection, "best": best_reflection}
     return result, best_state

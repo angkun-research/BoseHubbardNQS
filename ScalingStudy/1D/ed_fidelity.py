@@ -20,8 +20,10 @@ import sys
 sys.dont_write_bytecode = True
 
 from ed_protocol import (
-    ATTENTION, BANDS, DEFAULT_SCREEN_MODELS, MODELS, PARAMETER_CAP, PHASES, SCREEN_MODELS,
-    confirmation_report, confirmation_trials, cost_estimate, tuning_choices, tuning_trials, width_for_band,
+    ATTENTION, BANDS, DEFAULT_SCREEN_MODELS, FIXED_WIDTH_MODELS, GUTZWILLER_JASTROW, MODELS,
+    PARAMETER_CAP, PHASES, SCREEN_MODELS,
+    confirmation_report, confirmation_trials, cost_estimate, tuning_choices, tuning_trials, validate_gj_width,
+    width_for_band,
 )
 
 
@@ -52,6 +54,9 @@ def validate(config):
         raise ValueError("width must be positive and divisible by four for attention models")
     if arch == "JastrowNet" and (width != 1 or band is not None):
         raise ValueError("the optional fixed-capacity Jastrow reference has no width or band choice")
+    if arch == GUTZWILLER_JASTROW and band is not None:
+        raise ValueError("GutzwillerJastrow uses the fixed width marker 1 and no parameter band")
+    validate_gj_width(arch, width)
     if band is not None and (band not in BANDS or width != width_for_band(arch, length, nmax, band)):
         raise ValueError("width does not match the requested parameter band")
     if type(config["seed"]) is not int or not 0 <= config["seed"] < 2**32:
@@ -176,7 +181,10 @@ def run_command(args):
             if missing:
                 raise ValueError(f"waiting for {len(missing)} L=8 confirmations including {missing[0]}")
             outcomes = confirmation_report(records, previous["trials"])
-            architectures = [arch for arch in architectures if outcomes.get(arch, {}).get("l8_all_three_pass")]
+            # Collect L10 evidence for a fixed-size GJ even when it cannot qualify at L8.
+            architectures = [arch for arch in architectures if outcomes.get(arch, {}).get("l8_all_three_pass")
+                             or (arch == GUTZWILLER_JASTROW
+                                 and outcomes.get(arch, {}).get("l8_all_three_pass") is False)]
             if not architectures:
                 raise ValueError("none of the selected candidates passed all three phases at L=8")
         options = {"length": args.length, "nmax": 6, "device": args.device, "threads": args.threads,
@@ -253,7 +261,7 @@ def main():
     report.add_argument("--manifest", type=Path, required=True)
 
     args = parser.parse_args()
-    if args.command == "trial" and args.width is None and args.band is None and args.arch != "JastrowNet":
+    if args.command == "trial" and args.width is None and args.band is None and args.arch not in FIXED_WIDTH_MODELS:
         parser.error("trial requires --width or --band for adjustable models")
     if args.command == "plan-screen" and (args.length == 10) != (args.from_confirmation is not None):
         parser.error("--from-confirmation is required for L=10 and accepted only for that size")

@@ -19,17 +19,34 @@ import time
 sys.dont_write_bytecode = True
 
 from ed_fidelity import REPO, print_json, require_compute_node, runtime_options, source_provenance
-from ed_protocol import ATTENTION, CONFIRM_SEEDS, GATE, PHASES, SCREEN_MODELS, model_cost
+from ed_protocol import (
+    ATTENTION, CONFIRM_SEEDS, GATE, GUTZWILLER_JASTROW, PHASES, SCREEN_MODELS, TRANSLATION_CONV, model_cost,
+    validate_gj_width,
+)
 from vmc_sr import workload as sr_workload
 
 
 LENGTHS = (16, 24, 32, 48, 64)
 NMAX = 6
 NONLOCAL_TRANSFER_FRACTION = 0.25
+UNQUALIFIED_DIAGNOSTIC_MODELS = (GUTZWILLER_JASTROW, TRANSLATION_CONV)
 
 
-def qualification(path, length, arch):
+def allow_unqualified_diagnostic(args, arch):
+    allowed = getattr(args, "allow_unqualified", False)
+    if allowed and (not getattr(args, "diagnostic", False) or arch not in UNQUALIFIED_DIAGNOSTIC_MODELS):
+        raise ValueError("--allow-unqualified requires --diagnostic and GutzwillerJastrow or TranslationConv1D")
+    return allowed
+
+
+def qualification(path, length, arch, *, allow_unqualified=False):
     """Validate the current report-screen schema and the selected candidate's evidence."""
+    if allow_unqualified and arch not in UNQUALIFIED_DIAGNOSTIC_MODELS:
+        raise ValueError("qualification overrides are restricted to the two new diagnostic arms")
+    if path is None:
+        if allow_unqualified:
+            return dict(length=length, arch=arch, ed_gate_status="not_screened")
+        raise ValueError(f"{arch} requires an L={length} confirmation report")
     raw = path.read_bytes()
     report = json.loads(raw)
     if not isinstance(report, dict):
@@ -41,7 +58,7 @@ def qualification(path, length, arch):
     if report.get("missing_results") != [] or report.get("completed_tasks") != expected_tasks:
         raise ValueError(f"L={length} confirmation report is incomplete")
     entry = screen.get(arch)
-    if not isinstance(entry, dict) or entry.get(f"l{length}_all_three_pass") is not True:
+    if not isinstance(entry, dict) or (not allow_unqualified and entry.get(f"l{length}_all_three_pass") is not True):
         raise ValueError(f"exact model {arch} must pass all three phases at L={length}")
     phases = entry.get("phases")
     if not isinstance(phases, dict) or phases.keys() != PHASES.keys():
@@ -55,11 +72,20 @@ def qualification(path, length, arch):
         if any(type(score) not in (int, float) or not 0 <= score <= 1 for score in scores.values()):
             raise ValueError(f"L={length} {arch} {phase} has an invalid seed infidelity")
         middle = median(scores.values())
-        if outcome.get("default_pass") is not True or outcome.get("median_infidelity") != middle or middle > GATE:
+        passed = middle <= GATE
+        if (outcome.get("default_pass") is not passed or outcome.get("median_infidelity") != middle
+                or (not passed and not allow_unqualified)):
             raise ValueError(f"L={length} {arch} {phase} fails the median infidelity gate")
         medians[phase] = middle
-    return {"length": length, "arch": arch, "path": str(path.resolve()), "sha256": hashlib.sha256(raw).hexdigest(),
-            "completed_tasks": expected_tasks, "median_infidelity": medians}
+    result = {"length": length, "arch": arch, "path": str(path.resolve()), "sha256": hashlib.sha256(raw).hexdigest(),
+              "completed_tasks": expected_tasks, "median_infidelity": medians}
+    if allow_unqualified:
+        phase_passes = {phase: middle <= GATE for phase, middle in medians.items()}
+        passed = all(phase_passes.values())
+        if entry.get(f"l{length}_all_three_pass") is not passed:
+            raise ValueError(f"L={length} {arch} all-phase result disagrees with its medians")
+        result.update(ed_gate_status="passed" if passed else "failed", phase_pass=phase_passes)
+    return result
 
 
 def coupling_schedule(tokens, steps, target):
@@ -86,6 +112,8 @@ def coupling_schedule(tokens, steps, target):
 
 
 def prepare(args):
+    allow_unqualified = allow_unqualified_diagnostic(args, args.arch)
+    validate_gj_width(args.arch, args.width)
     if args.width <= 0 or (args.arch in ATTENTION and args.width % 4):
         raise ValueError("width must be positive and divisible by four for attention models")
     if min(args.steps, args.walkers, args.sample_steps, args.checkpoint_every, args.threads, args.chunk_size) <= 0:
@@ -141,8 +169,17 @@ def prepare(args):
         raise ValueError("initialization and sampler seeds must be distinct integers in [0, 2**32)")
     if args.output.exists():
         raise ValueError("choose a new output directory")
-    reports = [qualification(path, length, args.arch) for path, length in ((args.screen_l8, 8), (args.screen_l10, 10))]
+    reports = [qualification(path, length, args.arch, allow_unqualified=allow_unqualified)
+               for path, length in ((args.screen_l8, 8), (args.screen_l10, 10))]
+    if allow_unqualified and args.arch == TRANSLATION_CONV and not any(
+        report["ed_gate_status"] == "failed" for report in reports
+    ):
+        raise ValueError("a TranslationConv1D qualification override requires a completed failing confirmation report")
     config = vars(args).copy()
+    config.pop("diagnostic", None)
+    config.pop("allow_unqualified", None)
+    if allow_unqualified:
+        config.update(diagnostic=True, allow_unqualified=True)
     config.pop("spring_momentum", None)
     config.pop("spring_step_cap", None)
     config.pop("lr_final", None)
@@ -273,8 +310,10 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--screen-l8", type=Path, required=True, help="completed L=8 report-screen JSON")
-    parser.add_argument("--screen-l10", type=Path, required=True, help="completed L=10 report-screen JSON")
+    parser.add_argument("--screen-l8", type=Path, help="completed L=8 report-screen JSON")
+    parser.add_argument("--screen-l10", type=Path, help="completed L=10 report-screen JSON")
+    parser.add_argument("--diagnostic", action="store_true", help="label an explicit unqualified run as diagnostic")
+    parser.add_argument("--allow-unqualified", action="store_true", help="allow targeted diagnostics for the two new arms")
     parser.add_argument("--arch", choices=SCREEN_MODELS, required=True, help="exact passing model name")
     parser.add_argument("--length", choices=LENGTHS, type=int, required=True)
     parser.add_argument("--phase", choices=PHASES, required=True)
