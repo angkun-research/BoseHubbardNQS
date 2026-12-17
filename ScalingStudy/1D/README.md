@@ -32,6 +32,22 @@ measurement is retained as a decay diagnostic.
 [Protocol changes](pilot-run.md#december-7-deep-mott-convergence-criterion) ·
 [Target implementation](vmc_targets.py)
 
+## TranslationConv1D results collected December 14–17, 2026
+
+Both ED screens passed and all three DMRG references converged at
+$\chi=1024$. **No workstation VMC score was verified.** Each score
+requires two completed frozen evaluations of the same checkpoint.
+
+| Workstation run | Training updates | Completed evaluations | VMC status |
+| --- | ---: | ---: | --- |
+| Superfluid $L=48$ | 1,024 / 1,024 | 0 / 2 | Training complete. First evaluation interrupted. |
+| Superfluid $L=64$ | 0 / 1,024 | 0 / 2 | Never started |
+| BKT $L=64$ | 6 / 1,024 | 0 / 2 | Training interrupted |
+
+[Collected ED and DMRG values](pilot-run.md#december-17-workstation-closeout-and-isaac-ng-restart)
+include energy and correlation measurements. The [fresh ISAAC-NG campaign](REPRODUCE.md#translationconv1d-cluster-restart)
+is planned. No jobs have been submitted for it as of December 17.
+
 ## Verified NQS results
 
 Each entry gives the largest passing ring and the smallest parameter count
@@ -56,8 +72,8 @@ The translation-only control uses three circular convolutions with dilations
 15-site receptive field. At 999,167 parameters, BKT $L=48$ missed $G_1(24)$
 and superfluid $L=48$ remained unresolved on the same observable. The
 superfluid $L=64$ fit completed training at the ceiling. The BKT $L=64$
-fit has a checkpoint at 896 cumulative updates. Both points await a
-complete pair of ceiling evaluations.
+fit has a checkpoint at 896 cumulative updates. Neither December 13 checkpoint had a
+complete pair of ceiling evaluations at the maintenance cutoff.
 [Parameter sweep and maintenance status](pilot-run.md#december-13-translation-only-convolution-and-standalone-gj)
 
 ## Standalone Gutzwiller–Jastrow

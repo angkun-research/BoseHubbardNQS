@@ -2595,3 +2595,58 @@ in the superfluid, where $L=8$ passed, and $L=4$ in both BKT and deep
 Mott. The $L=4$ energy errors were $0.00322t$ and $0.00740t$ per site,
 respectively. The original reports are in the Lustre campaign
 `translation-gj-scaling.inFbJP/`.
+
+## December 17 workstation closeout and ISAAC-NG restart
+
+The December 14–17 CPU runs used fresh initializations while ISAAC-NG was
+unavailable. The December 13 Lustre checkpoints retain their original
+status. [Restart instructions](REPRODUCE.md#translationconv1d-cluster-restart)
+
+### Collected ED results
+
+TranslationConv1D passed both screens. Each size had 27 tuning trials
+and nine confirmations. Entries are median infidelities over three
+confirmation seeds per phase, with a passing threshold of $10^{-3}$.
+
+| Sites | Superfluid | BKT | Deep Mott |
+| ---: | ---: | ---: | ---: |
+| 8 | 5.582e−5 | 3.619e−5 | 7.965e−5 |
+| 10 | 4.982e−5 | 7.803e−5 | 8.405e−5 |
+
+### Collected DMRG references
+
+Periodic DMRG used Julia 1.13.3, ITensors 0.9.27 and ITensorMPS 0.4.1,
+$N_{\max}=6$, seed 123, a requested truncation cutoff of $10^{-12}$ and
+up to 42 sweeps for the high-cap runs. All three reached bond dimension
+1,024 and passed the sweep and observable stability checks. The final
+truncation errors exceeded the requested cutoff.
+
+| Point | Check cap | Sweeps at 1,024 | Energy/site at 1,024 | Energy margin | Largest required G1 margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SF 48 | 384 | 10 | −1.3443948391 | 1.43e−7 | 9.29e−6 |
+| SF 64 | 512 | 13 | −1.3442120709 | 1.28e−7 | 7.53e−6 |
+| BKT 64 | 512 | 12 | −1.0503967807 | 1.81e−7 | 1.47e−5 |
+
+The following one-body correlations are DMRG reference values at
+$\chi=1024$. The two columns give the distances tested by VMC.
+
+| Point | $G_1(L/4)$ | $G_1(L/2)$ |
+| --- | ---: | ---: |
+| SF 48 | 0.67326697 | 0.63737230 |
+| SF 64 | 0.64331174 | 0.60894231 |
+| BKT 64 | 0.48836208 | 0.45021412 |
+
+The final report includes the BKT cap-512 repeat that converged on
+sweep 41. The earlier report used cap 384 before this repeat finished.
+
+### Incomplete VMC evaluations
+
+The SF 48 fit completed 1,024 direct-SR updates on 24 CPU threads with
+width 406 (999,167 parameters), seeds 707 and 480700 for initialization
+and sampling, 512 walkers, 48 burn-in proposals and eight draws per walker
+per update. The learning rate was 0.01 and the ridge decreased from 0.1
+after update 256 to 0.001 at the end. Its first frozen evaluation stopped
+during the move back to ISAAC-NG without a result. The second never ran.
+SF 64 never started locally. The spare four-thread BKT 64 fit stopped
+after six updates with only step zero saved. No workstation VMC point
+has a verified score. Keep CPU costs separate from cluster timings.

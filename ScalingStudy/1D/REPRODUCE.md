@@ -102,3 +102,73 @@ The summary groups results by their two-stage recipes. For capped
 SPRING runs, set `--optimizer spring` with `--sr-lambda`,
 `--spring-momentum`, and `--spring-step-cap`. Their capacity results
 are reported alongside the standard runs with the optimizer identified.
+
+## TranslationConv1D cluster restart
+
+**Planned as of December 17, 2026.** No jobs have been submitted for this fresh campaign.
+
+Start in a new Lustre directory with a clean checkout. Regenerate the inputs
+on ISAAC-NG and initialize all three fits from scratch. The December 13
+and [workstation runs](pilot-run.md#december-17-workstation-closeout-and-isaac-ng-restart)
+are historical comparisons. No checkpoint or data transfer is needed.
+
+Set `repo`, `work` and `python` to absolute paths for the checkout, new
+Lustre directory and cluster Python executable. Use `study="$repo/ScalingStudy/1D"`.
+Run the following independent preparations in parallel.
+
+- **ED.** Run `ed-screen-split.sbatch` in `$work` with arguments
+  `"$repo" "$python" TranslationConv1D STAGE LENGTH`. For each size, run
+  `tuning` and then `confirmation` as separate arrays 0–8, followed by a
+  single `report` job. Complete L8 first. Append
+  `"$work/ed-l8-screen/TranslationConv1D-split/confirmation-0.json"`
+  to the L10 tuning arguments. Verify both reports pass.
+- **DMRG.** Create a four-column manifest (length, physical U/t, cutoff,
+  bond cap) with the six rows below. Submit `dmrg.sbatch` as array 1–6
+  from `$work` with `BHNQS_DMRG_MAX_SWEEPS=42` exported. Use the existing
+  periodic solver with truncation cutoff 1e-12. After all six jobs finish,
+  run `"$python" "$study/dmrg_report.py" "$work" --output "$work/reference.json"`.
+  Verify sweep convergence, reference cap 1,024 and accepted energy and
+  correlation margins for each point before training.
+
+```text
+48 2     6 384
+48 2     6 1024
+64 2     6 512
+64 2     6 1024
+64 3.275 6 512
+64 3.275 6 1024
+```
+
+### Fresh training plans
+
+On a compute node, set `train_device` to `cpu` or `cuda` and `threads` to
+the CPU count per task available in both the training and evaluation
+allocations. For CUDA training, request a GPU with room for the 31 GiB
+Jacobian, solver and activations. Use a Python environment that works
+on both node types. The following plans retain the width-406 ceiling
+and the local SR schedule for three independent cold starts.
+
+```bash
+set -eu
+study="$repo/ScalingStudy/1D"
+for row in "sf 48 32768" "sf 64 4096" "bkt 64 4096"; do
+  read -r phase length steps <<< "$row"
+  "$python" -B "$study/adaptive_vmc.py" plan \
+    --archive "$work" --python "$python" --output "$work/$phase-$length" \
+    --model TranslationConv1D --length "$length" --phase "$phase" \
+    --screen-l8 "$work/ed-l8-screen/TranslationConv1D-split/report.json" \
+    --screen-l10 "$work/ed-l10-screen/TranslationConv1D-split/report.json" \
+    --reference "$work/reference.json" --band 1000000 --diagnostic --diagnostic-seed 707 \
+    --optimizer sr --steps 1024 --walkers 512 --sample-steps 8 --burn-in 48 \
+    --lr 0.01 --sr-lambda 0.1 --sr-lambda-final 0.001 --sr-lambda-decay-after 256 \
+    --sr-workspace-mib 40960 --checkpoint-every 32 --threads "$threads" \
+    --device "$train_device" --eval-device cpu --eval-chains 128 \
+    --eval-steps "$steps" --eval-burn-in 8192 --retain-every 16
+done
+```
+
+Submit the three points independently with `adaptive-vmc.sbatch`.
+For each point, run `train --index 0`, then two CPU `eval` jobs with
+indices 0 and 1, then `report`. Use Slurm `afterok` dependencies within
+each point. Check both frozen results against the same final checkpoint
+and the new reference. Retain the manifests, job IDs and reports.
