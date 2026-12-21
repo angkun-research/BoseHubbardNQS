@@ -16,6 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from ed_protocol import (
+    TWO_BODY,
     ATTENTION, CHECKPOINT_FRACTIONS, GATE, GJ_DIHEDRAL, GUTZWILLER_JASTROW, PHASES, TIGHT_TARGET,
     TRANSLATION_CONV, gj_pair_count, validate_gj_width,
 )
@@ -196,7 +197,31 @@ class GJDihedralConv1D(_GutzwillerJastrowTerms, DihedralConv1D):
         return self.jastrow_log_amplitude(configurations) + super().forward(configurations)
 
 
+class GeneralizedTwoBodyJastrow(nn.Module):
+    """Symmetric occupation tables. Each unordered site pair contributes once."""
+
+    def __init__(self, length, channels):
+        super().__init__()
+        self.onsite = nn.Parameter(torch.tensor([-0.5 * math.lgamma(n + 1) for n in range(channels)]))
+        entries = channels * (channels + 1) // 2
+        self.tables = nn.Parameter(torch.zeros(length // 2, entries))
+        left, right = torch.triu_indices(length, length, offset=1)
+        distance = torch.minimum(right - left, length - (right - left))
+        for name, value in (("left", left), ("right", right), ("offset", (distance - 1) * entries)):
+            self.register_buffer(name, value, persistent=False)
+
+    def forward(self, configurations):
+        occupations = configurations.argmax(dim=-1)
+        a, b = occupations[..., self.left], occupations[..., self.right]
+        high = torch.maximum(a, b)
+        index = self.offset + high * (high + 1) // 2 + torch.minimum(a, b)
+        return self.onsite[occupations].sum(-1) + self.tables.flatten()[index].sum(-1)
+
+
 def build_model(arch, length, nmax, width):
+    if arch == TWO_BODY:
+        validate_gj_width(arch, width)
+        return GeneralizedTwoBodyJastrow(length, nmax + 1)
     if arch == "InvariantConv1D":
         return InvariantConv1D(nmax + 1, width)
     if arch == TRANSLATION_CONV:
@@ -339,7 +364,7 @@ def fit(config, estimate):
     initial_translation = translation_error(model, basis, channels)
     fit_started = time.perf_counter()
     sanity_seconds = 0.0
-    reflection_invariant = arch in ("DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW)
+    reflection_invariant = arch in ("DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW, TWO_BODY)
     if reflection_invariant or arch == TRANSLATION_CONV:
         initial_reflection = ring_symmetry_error(model, basis, channels, reflected=True)
     for step in range(steps_allowed + 1):

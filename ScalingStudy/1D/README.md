@@ -7,8 +7,7 @@ cutoff `Nmax=6`. The superfluid, BKT, and deep-Mott cases use $U/t=2$, $3.275$,
 and $8$, respectively. Here $U$ multiplies $n_i(n_i-1)/2$. The legacy 1D VMC
 code takes $U/2$.
 
-[Study protocol](plan.md) · [Reproduction guide](REPRODUCE.md) ·
-[Run ledger](pilot-run.md) · [Critical-behavior reference](../../CriticalBehavior/RESULTS.md)
+[Critical behavior](../../docs/site/critical-behavior.md) · [Next experiments](#next-experiments)
 
 ## Accuracy criteria
 
@@ -23,36 +22,57 @@ $0.05|G_{1,\mathrm{ref}}(r)|+5\times10^{-4}$ for $G_1(r)$.
 | Superfluid and BKT | $r=L/4,L/2$ |
 | Deep Mott | $r=1,2,3$ |
 
-One passing training seed establishes that the model meets the targets at
-the tested size and parameter count. Each pass requires two independent
-frozen evaluations with simultaneous 95% intervals inside the tolerances
-after accounting for reference uncertainty. The earlier two-of-three seed
-rule measured training reproducibility. The original Mott half-ring
+A checkpoint qualifies when both independent frozen evaluations have
+simultaneous 95% intervals inside the tolerances after accounting for
+reference uncertainty. The original Mott half-ring
 measurement is retained as a decay diagnostic.
-[Protocol changes](pilot-run.md#december-7-deep-mott-convergence-criterion) ·
 [Target implementation](vmc_targets.py)
 
-## TranslationConv1D results collected December 14–17, 2026
+## Hybrid capacity scaling
 
-Both ED screens passed and all three DMRG references converged at
-$\chi=1024$. **No workstation VMC score was verified.** Each score
-requires two completed frozen evaluations of the same checkpoint.
+Updated December 21, 2026. Each cell gives the **smallest observed passing
+parameter count (CNN width)** for Gutzwiller–Jastrow × DihedralConv1D
+(GJ × CNN). These are upper bounds under the tested training budgets.
 
-| Workstation run | Training updates | Completed evaluations | VMC status |
-| --- | ---: | ---: | --- |
-| Superfluid $L=48$ | 1,024 / 1,024 | 0 / 2 | Training complete. First evaluation interrupted. |
-| Superfluid $L=64$ | 0 / 1,024 | 0 / 2 | Never started |
-| BKT $L=64$ | 6 / 1,024 | 0 / 2 | Training interrupted |
+| Sites | Superfluid ($U/t=2$) | BKT ($U/t=3.275$) | Deep Mott ($U/t=8$) |
+| ---: | ---: | ---: | ---: |
+| 16 | 47 (1) | 47 (1) | 193 (3) |
+| 24 | 51 (1) | 51 (1) | 306 (4) |
+| 32 | 55 (1) | 116 (2) | 443 (5) |
+| 48 | 63 (1) | 124 (2) | 608 (6) |
+| 64 | 71 (1) | 132 (2) | 459 (5) |
 
-[Collected ED and DMRG values](pilot-run.md#december-17-workstation-closeout-and-isaac-ng-restart)
-include energy and correlation measurements. The [fresh ISAAC-NG campaign](REPRODUCE.md#translationconv1d-cluster-restart)
-is planned. No jobs have been submitted for it as of December 17.
+**Superfluid and BKT.** The listed passes used 1,024 stochastic
+reconfiguration (SR) updates from a fresh start.
+
+**Deep Mott.** Every listed pass used 2,048 total updates. After 1,024
+updates, training continued from saved weights for 1,024 more with
+fresh chains, learning rate 0.01 and ridge 0.001. These results count toward the
+continuation budget only and are excluded from cold-start capacity.
+
+At $L=16$, widths 1 and 2 did not qualify for larger trials. The smaller
+passing count at $L=64$ than at $L=48$ does not establish a decrease in
+required capacity. Widths 4 and 5 at $L=48$ and widths 3 and 4 at $L=64$
+remained unresolved.
+
+For the [hybrid model](ed_fit.py) at this occupation cutoff, the
+[parameter count](ed_protocol.py) separates into two terms.
+
+$$
+P(L,w)=\underbrace{L/2+1}_{\mathrm{GJ}}+
+\underbrace{12w^2+25w+1}_{\mathrm{CNN}}.
+$$
+
+Width 1 passed at every superfluid size. At BKT, width 1 was unresolved
+at $L=32,48,64$, and width 2 passed at each. At fixed width, the parameter
+count grows only through the Jastrow coefficients. For example, the 71
+parameters at $L=64$ comprise 33 GJ coefficients and 38 CNN parameters.
 
 ## Verified NQS results
 
 Each entry gives the largest passing ring and the smallest parameter count
-observed to pass there as of December 13, 2026. The passing counts are upper
-bounds under the tested training budgets.
+observed to pass there through December 21, 2026, excluding the matched controls below.
+The passing counts are upper bounds under the tested training budgets.
 
 | Model | Superfluid | BKT | Deep Mott |
 | --- | --- | --- | --- |
@@ -60,21 +80,33 @@ bounds under the tested training budgets.
 | Plain Conv1D | $L=64$, 239,609 | $L=48$, 236,881 | No verified pass |
 | Translation-only Conv1D | $L=32$, 1,002 | $L=32$, 30,292 | $L=64$, 14,430 |
 | DihedralConv1D | $L=48$, 60,551 | $L=32$, 30,038 | $L=64$, 14,723 |
-| Gutzwiller–Jastrow × DihedralConv1D | $L=64$, 2,062 | $L=64$, 2,062 | $L=64$, 2,062 |
+| Generalized two-body Jastrow | $L=48$, 679 | No verified pass | No verified pass |
+| Gutzwiller–Jastrow × DihedralConv1D | $L=64$, 71 | $L=64$, 132 | $L=64$, 459 |
 
 The width-12 hybrid passed at all tested sizes in all three phases. Its
-deep-Mott passes at $L=24,32,48,64$ used 2,048 SR updates. DihedralConv1D
+deep-Mott passes at all five sizes used 2,048 total SR updates with a
+weight-only continuation. DihedralConv1D
 missed $G_1(32)$ at $L=64$ in both gapless phases.
-[Baseline follow-up](pilot-run.md#december-9-size-scaling-follow-up)
 
-The translation-only control uses three circular convolutions with dilations
-1, 2, and 4 followed by global mean pooling. It shares the dihedral trunk's
-15-site receptive field. At 999,167 parameters, BKT $L=48$ missed $G_1(24)$
-and superfluid $L=48$ remained unresolved on the same observable. The
-superfluid $L=64$ fit completed training at the ceiling. The BKT $L=64$
-fit has a checkpoint at 896 cumulative updates. Neither December 13 checkpoint had a
-complete pair of ceiling evaluations at the maintenance cutoff.
-[Parameter sweep and maintenance status](pilot-run.md#december-13-translation-only-convolution-and-standalone-gj)
+## Translation and reflection controls
+
+At 999,167 parameters, TranslationConv1D missed $G_1(L/2)$ at BKT
+$L=48,64$ and superfluid $L=64$. Superfluid $L=48$ remained unresolved
+after longer evaluations.
+
+The matched $L=48$ controls changed the last convolution's
+dilation from 4 to 7, expanding local coverage from 15 to 21 sites.
+
+| Phase | Model | Parameters | 15 sites | 21 sites |
+| --- | --- | ---: | --- | --- |
+| Superfluid | TranslationConv1D | 60,075 | Unresolved | Pass |
+| Superfluid | DihedralConv1D | 60,551 | Pass | Pass |
+| BKT | TranslationConv1D | 60,075 | Miss | Pass |
+| BKT | DihedralConv1D | 60,551 | Miss | Pass |
+
+Both BKT models missed $G_1(24)$ at dilation 4 and passed at dilation 7.
+These diagnostics suggest sensitivity to local coverage.
+They do not establish a general advantage for either symmetry group.
 
 ## Standalone Gutzwiller–Jastrow
 
@@ -86,35 +118,89 @@ In BKT and deep Mott, the energy missed even at $L=4$.
 In VMC, standalone GJ missed the energy target at $L=16,24,32,48,64$ in BKT
 and deep Mott. In the superfluid, both correlations passed at all tested
 sizes, while energy missed at $L=24,32,48,64$ and remained unresolved at
-$L=16$. [Run details](pilot-run.md#december-13-translation-only-convolution-and-standalone-gj)
+$L=16$.
 
-## Historical MPS baseline
+## Generalized two-body Jastrow
 
+**GJ × CNN passed all 15 phase–size comparisons. Generalized two-body
+Jastrow passed four**, all in the superfluid. It missed the BKT criteria at
+every size despite having more allocated parameters than the passing hybrid.
+This makes it insufficient as a replacement across the three phases under
+the tested training protocol.
+
+The [two-body model](ed_fit.py) learns seven onsite values and a symmetric
+table of 28 unordered occupation pairs per nonzero ring distance. Each
+unordered site pair contributes once. The full-range model allocates
+$7+28\lfloor L/2\rfloor$ parameters before accounting for gauge freedoms.
+The onsite values start at $-\tfrac12\log(n!)$ and the pair tables start
+at zero. There is no width to tune.
+
+| Sites | Parameters | Superfluid | BKT | Deep Mott |
+| ---: | ---: | --- | --- | --- |
+| 16 | 231 | Pass | Miss | Miss |
+| 24 | 343 | Pass | Miss | Miss |
+| 32 | 455 | Pass | Miss | Unresolved |
+| 48 | 679 | Pass | Miss | Numerical failure |
+| 64 | 903 | Miss | Miss | Numerical failure |
+
+The comparison used the same references, observable tolerances and SR
+update budgets as the hybrid. The archived Mott controls used width 12.
+The narrower passing hybrids are reported in the capacity table above.
+At $L=8$ and $10$, the diagnostic ED fits cleared the $10^{-3}$ infidelity
+threshold only in the superfluid. They did not establish formal ED
+qualification. The VMC comparison proceeded as a diagnostic.
+
+Eight cases missed the VMC criteria. The $L=32$ Mott evaluations were
+inconclusive. At $L=48,64$, all three Mott continuation attempts per size
+failed numerically at update 2, leaving no 2,048-update score. These
+failures cannot establish a limit on the model's expressive power.
+
+## MPS baseline
+
+The DMRG truncation cutoff is $10^{-12}$ and the maximum allowed bond
+dimension is $1{,}024$. Smaller caps test how much capacity is sufficient.
 The brackets give a tested failing lower bond cap and a passing upper cap
-after sweep-stability checks. The Mott column uses the original half-ring
-benchmark, which predates the current short-range criterion.
+for each size. The gapless columns retain the earlier sweep-stability
+results. The Mott column uses $r=1,2,3$ from the December rescore.
 
 | Sites | Superfluid | BKT | Deep Mott |
 | ---: | ---: | ---: | ---: |
-| 16 | (20, 24] | (20, 24] | (20, 24] |
-| 24 | (24, 28] | (28, 32] | (24, 28] |
-| 32 | (28, 32] | (28, 32] | (24, 28] |
-| 48 | (32, 40] | (32, 40] | (20, 24] |
-| 64 | (32, 40] | (40, 44] | (16, 24] |
+| 16 | (20, 24] | (20, 24] | (8, 12] |
+| 24 | (24, 28] | (28, 32] | (12, 16] |
+| 32 | (28, 32] | (28, 32] | (16, 20] |
+| 48 | (32, 40] | (32, 40] | (18, 20] |
+| 64 | (32, 40] | (40, 44] | (16, 20] |
 
-The tested Mott caps stay at or below 28. The gapless brackets allow
+At $L=32,64$, Mott cap 20 passed the fixed-cap stability check when
+repeated with 84 sweeps. Relative to 42 sweeps, the absolute energy shifts
+per site were $1.04\times10^{-9}t$ and $6.58\times10^{-10}t$, respectively.
+The largest shifts in the required correlations were $1.27\times10^{-7}$
+and $2.31\times10^{-8}$. Neither run met the solver's internal sweep
+convergence criterion. The upper caps here reflect observable stability.
+
+The gapless brackets allow
 overlapping scaling trends through $L=48$, and the differing $L=64$ brackets
 leave the asymptotic exponents unresolved.
-[Original pilot and evidence export](pilot-run.md#repository-closeout)
 
-## Data and code
+## Next experiments
 
-Generated reports, checkpoint tables, and figures can be kept locally under
-`ScalingStudy/1D/results/`, which Git ignores. The run ledger gives the
-original report names, job IDs, and update budgets for the ISAAC-NG runs.
+**Deferred — cross-phase weight comparison.** Fix the CNN width and ring
+size, match the training protocol and use passing checkpoints in all three
+phases. The exploratory width-12 comparison at $L=32$ used a Mott checkpoint
+that missed the energy target. Agree on how to normalize and compare the
+GJ and CNN weights before running the study. CNN features can also represent
+short-range GJ effects, so raw weight totals alone cannot isolate each
+component’s physical contribution.
 
-Use [ED fitting and model definitions](ed_fit.py),
-[the fidelity screen](ed_fidelity.py), [VMC training](vmc_train.py),
-[frozen evaluation](vmc_evaluate.py), and [the planner and reporting code](adaptive_vmc.py)
-to reproduce production workflows. The [reproduction guide](REPRODUCE.md)
-lists the solver inputs and historical diagnostics.
+## Implementation
+
+[Models](ed_fit.py) · [Parameter counts](ed_protocol.py) ·
+[Training](vmc_train.py) · [Frozen evaluation](vmc_evaluate.py) ·
+[Scoring](vmc_targets.py) · [DMRG](../../CriticalBehavior/src/dmrg.jl)
+
+Use [adaptive_vmc.py](adaptive_vmc.py) on a Slurm compute node. Start with
+`python adaptive_vmc.py plan --help` for the required inputs. For a fit
+at index $i$, run `train` at that index, then `eval` at indices $2i$ and
+$2i+1$, then `report` against the same output directory. DMRG sweep rows
+list $L$, physical $U/t$, onsite cutoff and bond cap, in that order.
+Job launchers, manifests and detailed run notes stay local.

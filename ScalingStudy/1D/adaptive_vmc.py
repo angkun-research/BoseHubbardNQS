@@ -14,13 +14,13 @@ sys.dont_write_bytecode = True
 
 from dmrg_report import deep_mott_scoring_reference
 from ed_fidelity import print_json, require_compute_node, runtime_options
-from ed_protocol import CONFIRM_SEEDS, GJ_DIHEDRAL, GUTZWILLER_JASTROW, PHASES, TRANSLATION_CONV, model_cost
+from ed_protocol import TWO_BODY, CONFIRM_SEEDS, GJ_DIHEDRAL, GUTZWILLER_JASTROW, PHASES, TRANSLATION_CONV, model_cost
 import vmc_evaluate
 import vmc_train
 from vmc_targets import compare, read_result
 
 
-MODELS = ("FCNet", "Conv1DNet", "DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW, TRANSLATION_CONV)
+MODELS = (TWO_BODY, "FCNet", "Conv1DNet", "DihedralConv1D", GJ_DIHEDRAL, GUTZWILLER_JASTROW, TRANSLATION_CONV)
 CAP = 1_000_000
 SCREENS = {
     "FCNet": ("ed-l8-screen/FCNet-6653047", "ed-l10-screen/FCNet-split"),
@@ -39,7 +39,7 @@ REFERENCES = {
 def match_width(model, length, band):
     if not 1 <= band <= CAP:
         raise ValueError(f"choose a parameter band in [1, {CAP}]")
-    if model == GUTZWILLER_JASTROW:
+    if model in (GUTZWILLER_JASTROW, TWO_BODY):
         parameters, flops = model_cost(model, length, vmc_train.NMAX, 1)
         return dict(width=1, parameters=parameters, forward_flops=flops)
     width, before = 1, None
@@ -137,7 +137,7 @@ def verify_fit(plan, root, seed, fit):
         raise ValueError("training initialization digest disagrees with the manifest")
 
 
-def continuation_plan(args, plan):
+def continuation_plan(args, plan, *, single_seed=None):
     if args.continuation_sampler_seed_base is None or args.continuation_eval_seed_base is None:
         raise ValueError("--continue-from requires explicit continuation sampler and evaluation seed bases")
     require_compute_node()
@@ -146,7 +146,7 @@ def continuation_plan(args, plan):
     source = args.continue_from.resolve()
     original, manifest = pinned_json(source / "manifest.json")
     if (original["schema_version"] != 1 or Path(original["root"]) != source
-            or set(original["seeds"]) != set(CONFIRM_SEEDS) or len(original["seeds"]) != len(CONFIRM_SEEDS)
+            or (sorted(original["seeds"]) != sorted(CONFIRM_SEEDS) if single_seed is None else original["seeds"] != [single_seed])
             or "fit_root" in original or "continuation" in original
             or original["training"].get("init_checkpoint") or original["training"].get("coupling_ramp")):
         raise ValueError("continuation requires an original, cold-start three-seed training plan")
@@ -200,7 +200,7 @@ def continuation_plan(args, plan):
             "source_sampler_seed": source_sampler,
             "continuation_sampler_seed": args.continuation_sampler_seed_base + seed,
         }
-    if len(entries) < 2:
+    if len(entries) < (2 if single_seed is None else 1):
         raise ValueError("continuation requires at least two verified source fits")
     for field in ("path", "sha256"):
         if len({entry["checkpoint"][field] for entry in entries.values()}) != len(entries):
@@ -230,7 +230,7 @@ def plan_run(args):
     root, archive = args.output.resolve(), args.archive.resolve()
     band = args.band
     if band is None:
-        if args.model != GUTZWILLER_JASTROW:
+        if args.model not in (GUTZWILLER_JASTROW, TWO_BODY):
             raise ValueError("--band is required for width-adjustable models")
         band = model_cost(args.model, args.length, vmc_train.NMAX, 1)[0]
     point = match_width(args.model, args.length, band)

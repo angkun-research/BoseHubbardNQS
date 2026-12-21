@@ -54,7 +54,7 @@ def validate(config):
         raise ValueError("width must be positive and divisible by four for attention models")
     if arch == "JastrowNet" and (width != 1 or band is not None):
         raise ValueError("the optional fixed-capacity Jastrow reference has no width or band choice")
-    if arch == GUTZWILLER_JASTROW and band is not None:
+    if arch in (GUTZWILLER_JASTROW, "GeneralizedTwoBodyJastrow") and band is not None:
         raise ValueError("GutzwillerJastrow uses the fixed width marker 1 and no parameter band")
     validate_gj_width(arch, width)
     if band is not None and (band not in BANDS or width != width_for_band(arch, length, nmax, band)):

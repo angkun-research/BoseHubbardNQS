@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 
 from ed_fidelity import REPO, print_json, require_compute_node, runtime_options, source_provenance
 from ed_protocol import (
+    TWO_BODY,
     ATTENTION, CONFIRM_SEEDS, GATE, GUTZWILLER_JASTROW, PHASES, SCREEN_MODELS, TRANSLATION_CONV, model_cost,
     validate_gj_width,
 )
@@ -29,20 +30,20 @@ from vmc_sr import workload as sr_workload
 LENGTHS = (16, 24, 32, 48, 64)
 NMAX = 6
 NONLOCAL_TRANSFER_FRACTION = 0.25
-UNQUALIFIED_DIAGNOSTIC_MODELS = (GUTZWILLER_JASTROW, TRANSLATION_CONV)
+UNQUALIFIED_DIAGNOSTIC_MODELS = (GUTZWILLER_JASTROW, TRANSLATION_CONV, TWO_BODY)
 
 
 def allow_unqualified_diagnostic(args, arch):
     allowed = getattr(args, "allow_unqualified", False)
     if allowed and (not getattr(args, "diagnostic", False) or arch not in UNQUALIFIED_DIAGNOSTIC_MODELS):
-        raise ValueError("--allow-unqualified requires --diagnostic and GutzwillerJastrow or TranslationConv1D")
+        raise ValueError("--allow-unqualified requires --diagnostic and a supported diagnostic model")
     return allowed
 
 
 def qualification(path, length, arch, *, allow_unqualified=False):
     """Validate the current report-screen schema and the selected candidate's evidence."""
     if allow_unqualified and arch not in UNQUALIFIED_DIAGNOSTIC_MODELS:
-        raise ValueError("qualification overrides are restricted to the two new diagnostic arms")
+        raise ValueError("qualification overrides are restricted to supported diagnostic arms")
     if path is None:
         if allow_unqualified:
             return dict(length=length, arch=arch, ed_gate_status="not_screened")
@@ -314,7 +315,7 @@ def main():
     parser.add_argument("--screen-l10", type=Path, help="completed L=10 report-screen JSON")
     parser.add_argument("--diagnostic", action="store_true", help="label an explicit unqualified run as diagnostic")
     parser.add_argument("--allow-unqualified", action="store_true", help="allow targeted diagnostics for the two new arms")
-    parser.add_argument("--arch", choices=SCREEN_MODELS, required=True, help="exact passing model name")
+    parser.add_argument("--arch", choices=(*SCREEN_MODELS, TWO_BODY), required=True, help="exact passing model name")
     parser.add_argument("--length", choices=LENGTHS, type=int, required=True)
     parser.add_argument("--phase", choices=PHASES, required=True)
     parser.add_argument("--width", type=int, required=True, help="original constructor width or RBM hidden-unit count")

@@ -11,11 +11,12 @@ LEGACY_MODELS = (
 )
 GJ_DIHEDRAL = "GJDihedralConv1D"
 GUTZWILLER_JASTROW = "GutzwillerJastrow"
+TWO_BODY = "GeneralizedTwoBodyJastrow"
 TRANSLATION_CONV = "TranslationConv1D"
 DEFAULT_SCREEN_MODELS = (*LEGACY_MODELS, "InvariantConv1D", "DihedralConv1D")
 SCREEN_MODELS = (*DEFAULT_SCREEN_MODELS, GJ_DIHEDRAL, GUTZWILLER_JASTROW, TRANSLATION_CONV)
-MODELS = (*SCREEN_MODELS, "JastrowNet")
-FIXED_WIDTH_MODELS = ("JastrowNet", GUTZWILLER_JASTROW)
+MODELS = (*SCREEN_MODELS, "JastrowNet", TWO_BODY)
+FIXED_WIDTH_MODELS = ("JastrowNet", GUTZWILLER_JASTROW, TWO_BODY)
 ATTENTION = ("TransformerNet", "ConvTransformer", "ViTNet")
 BANDS = (2_000, 8_000, 32_000)
 PARAMETER_CAP = BANDS[-1]
@@ -37,8 +38,8 @@ def gj_pair_count(length):
 
 
 def validate_gj_width(arch, width):
-    if arch == GUTZWILLER_JASTROW and width != 1:
-        raise ValueError("GutzwillerJastrow requires the fixed width marker 1")
+    if arch in (GUTZWILLER_JASTROW, TWO_BODY) and width != 1:
+        raise ValueError(f"{arch} requires the fixed width marker 1")
 
 
 def model_cost(arch, length, nmax, width):
@@ -49,6 +50,9 @@ def model_cost(arch, length, nmax, width):
     """
     channels = nmax + 1
     visible = length * channels
+    if arch == TWO_BODY:
+        validate_gj_width(arch, width)
+        return channels + (length // 2) * (channels * (channels + 1) // 2), length + length * (length - 1) // 2 - 1
     if arch in (GUTZWILLER_JASTROW, GJ_DIHEDRAL):
         pairs = gj_pair_count(length)
         gj_params = pairs + 2
