@@ -153,8 +153,13 @@ The [1D benchmark report](docs/VMC_BENCHMARKS.md) and
 [completed GCNN study](pythonTest/2D/docs/GCNN_STUDY.md) distinguish exact
 fidelity from sampled energies. The 3x4 GCNN fit misses the recorded working
 criterion; 4x4/5x5 exact fidelity and ground-state convergence remain unverified.
-Large checkpoints, raw chains and source snapshots remain local and ignored by
-Git; compact results, source, tests and documentation are versioned.
+
+**Raw data policy.** Keep raw samples, simulation chains, checkpoints and
+run snapshots in an ignored `data/` directory or external storage. Prefer
+compact summaries and the code needed to reproduce them. Before staging
+any raw data, document its source, size, redistribution rights and why a
+summary or regeneration script is insufficient. Get explicit maintainer
+approval for the specific files before adding them to Git.
 
 The original ITensor/Julia reference examples remain under `example/`; their
 hardcoded historical checkpoint dimensions may differ from current training

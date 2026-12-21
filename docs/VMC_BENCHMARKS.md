@@ -36,7 +36,7 @@ The `Ntot=8`, `Nmax=4` sector has 5,475 basis states. After training, each saved
 | Conv1DNet | 8,769 | 6.03 | −6.911563 | −0.863945 | 0.548201 | 0.945173 |
 | RBMNet | 1,352 | 5.20 | −6.824117 | −0.853015 | 0.635648 | 0.937768 |
 
-Overlap means `|⟨a|psi_ED⟩|`, without squaring. It is computed after sector normalization. The ED reference is specific to `Nmax=4`, whereas the historical supervised-training table in `CLAUDE.md` uses `Nmax=8`.
+Overlap means `|⟨a|psi_ED⟩|`, without squaring. It is computed after sector normalization. The ED reference is specific to `Nmax=4`, whereas the historical supervised-training table in `AGENTS.md` uses `Nmax=8`.
 
 Conv1DNet has the lowest exact eight-site energy in this short run, with the most parameters. All four models remain above ED after 100 epochs. This is a useful training sanity check, not evidence of convergence.
 

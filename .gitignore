@@ -4,7 +4,11 @@ __pycache__/
 .DS_Store
 .venv/
 
+# Keep raw data local. See the exception process in README.md.
 data/
+raw_data/
+raw-data/
+
 HPCtemps/
 
 src/__pycache__/
@@ -21,3 +25,6 @@ src/__pycache__/
 
 # Generated scaling data, reports, and figures.
 /ScalingStudy/1D/results/
+
+# Local study notes, launchers and run state.
+/ScalingStudy/temp/

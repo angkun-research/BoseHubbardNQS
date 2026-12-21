@@ -1,6 +1,9 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+These instructions apply to all agents working in this repository.
+
+Follow the [raw data policy](README.md). Never stage raw data or force-add
+ignored run artifacts without explicit maintainer approval for those files.
 
 ## Project Overview
 
