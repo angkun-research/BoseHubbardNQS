@@ -28,7 +28,7 @@ use the physical coupling $U_{\mathrm{phys}}=2U_{1D}$.
 
 ## Supported NQS ansatzes
 
-These four families are supported by `TrainVMCstates.py` and Julia's `load_nn`.
+`TrainEDstates.py`, `TrainVMCstates.py` and Julia’s `load_nn` support the same families.
 All produce an unnormalized scalar log amplitude.
 
 | `--arch` | Construction | Meaning of `--hidden_dim` |
@@ -37,6 +37,24 @@ All produce an unnormalized scalar log amplitude.
 | `JastrowNet` | Onsite occupation table plus distance-shared pair tables | Unused |
 | `Conv1DNet` | Circular width-3 convolution, then a flattened dense head; SiLU activations | Convolution channels and dense hidden width |
 | `RBMNet` | Real binary-hidden restricted Boltzmann machine | Number of hidden units |
+| `GJDihedralConv1D` | Gutzwiller–Jastrow factor times a dihedral CNN | CNN width (default 6) |
+
+### GJ CNN
+
+GJ × CNN uses even rings with at least four sites. It retains translation and
+reflection symmetry even with `--no-pbc`. This unit-filled example uses the
+physical BKT reference $U_{\rm model}/t=3.275$.
+
+If you have `data/gj_cnn_BKT_L16.pt`, run only the Julia command. Otherwise,
+generate the demonstration checkpoint first. Git excludes trained weights.
+
+```bash
+.venv/bin/python pythonTest/TrainVMCstates.py \
+  --arch GJDihedralConv1D --hidden_dim 6 --L 16 --Ntot 16 --Nmax 6 --U-over-t 3.275 \
+  --epochs 256 --lr 0.025 --tau 0.1 --n_walkers 128 --n_steps 4 \
+  --burnin_steps 8 --device cpu --output data/gj_cnn_BKT_L16.pt
+./julia-local example/GJCNN.jl
+```
 
 ### FCNet
 
@@ -102,11 +120,23 @@ and SR are update choices within VMC. See the
 
 ### Fit a small ED state with log-MSE and Adam
 
-The existing supervised helper functions are in `TrainEDstates.py`. Its main
-program has settings embedded in the source, so use the following explicit
-Python recipe rather than passing it VMC CLI flags. This example trains the
-same four-site Conv1D architecture used below and saves a Julia-compatible
-checkpoint:
+Both 1D trainers accept the physical ratio directly with `--U-over-t`.
+The default is the unit-filling BKT reference **3.275**. The legacy `--U`
+flag instead takes half the physical interaction energy. Choose one flag.
+At zero hopping, use `--U` because the ratio is undefined.
+
+For a small ED fit, run the command below and load the result with
+`load_nn("data/gj_cnn_BKT_ED_L8.pt")`. ED defaults to `Nmax=3`, 10,000 epochs
+and a learning rate of 0.001.
+
+```bash
+.venv/bin/python pythonTest/TrainEDstates.py \
+  --arch GJDihedralConv1D --L 8 --Ntot 8 --Nmax 4 --U-over-t 3.275 \
+  --epochs 1000 --device cpu --output data/gj_cnn_BKT_ED_L8.pt
+```
+
+The following Python example uses the lower-level helpers and the same
+physical ratio of 16.74 as the VMC example below.
 
 ```bash
 .venv/bin/python - <<'PYTHON'
@@ -123,7 +153,7 @@ torch.manual_seed(123)
 L, Ntot, Nmax, width = 4, 4, 2, 8
 device = "cpu"  # or "cuda:0" with a working CUDA PyTorch environment
 x, y, energy, basis, psi_ed = make_ed_dataset(
-    L=L, Ntot=Ntot, Nmax=Nmax, t=1.0, U=8.37, mu=0.0,
+    L=L, Ntot=Ntot, Nmax=Nmax, t=1.0, U=16.74 / 2, mu=0.0,
     pbc=True, target="logabs")
 model = Conv1DNet(n_sites=L, channels=Nmax + 1, hidden_dim=width)
 model = train_model_on_ed(model, x, y, target="logabs",
@@ -160,7 +190,7 @@ This trains a four-site Conv1D state using native energy gradients and Adam:
 ```bash
 .venv/bin/python pythonTest/TrainVMCstates.py \
   --arch Conv1DNet --L 4 --Ntot 4 --Nmax 2 --hidden_dim 8 \
-  --t 1 --U 8.37 --mu 0 --pbc \
+  --t 1 --U-over-t 16.74 --mu 0 --pbc \
   --epochs 20 --update_method native --optimizer adam --lr 0.001 \
   --n_walkers 16 --n_steps 8 --burnin_steps 8 --eval_every 10 \
   --ed-reference --device cpu --seed 123 \
@@ -199,11 +229,11 @@ simply selects CUDA when PyTorch reports availability, otherwise CPU.
 Use `--evaluation_batch_size 128` to chunk model evaluations during sampling
 and updates. This is distinct from the number of walkers.
 
-| Training option | Purpose and default |
+| VMC training option | Purpose and default |
 | --- | --- |
-| `--L`, `--Ntot`, `--Nmax` | Sites, fixed particle number, inclusive cutoff; defaults `4`, `4`, `4` |
-| `--arch`, `--hidden_dim` | Model family and capacity; defaults `FCNet`, `64` |
-| `--t`, `--U`, `--mu` | Hamiltonian parameters; defaults `1`, `2`, `0` in the 1D convention |
+| `--L`, `--Ntot`, `--Nmax` | Sites, fixed particle number, inclusive cutoff; defaults `4`, `L`, `4` |
+| `--arch`, `--hidden_dim` | Model family and capacity; defaults `FCNet`, `64` (width `6` for GJ × CNN) |
+| `--t`, `--U-over-t`, `--mu` | Hopping, physical interaction ratio and chemical potential default to `1`, `3.275`, `0` |
 | `--pbc` / `--no-pbc` | Periodic / open hopping; periodic by default |
 | `--update_method` | `sr` (default) or `native` |
 | `--optimizer` (alias `--native_opt`) | `sgd` or `adam`; omitted selects SGD for SR and Adam for native |
@@ -254,7 +284,7 @@ probabilities. Scalar and batch calls infer the saved occupation cutoff.
 | --- | --- |
 | `load_nn(...; device=nothing)` | Default CPU behavior; `"cpu"`, `"auto"`, `"cuda"` or `"cuda:0"` select execution placement. `auto` means CUDA if available, otherwise CPU. |
 | `load_nn(...; map_location="cpu")` | Checkpoint deserialization location; does not by itself move the constructed model onto a GPU. Usually keep the default and choose `device`. |
-| `load_nn(...; arch=nothing)` | Metadata override: one of the four registered names. Normally leave unset. |
+| `load_nn(...; arch=nothing)` | Metadata override: one of the registered names. Normally leave unset. |
 | `load_nn(...; n_sites=nothing, nmax=nothing, hidden_dim=nothing)` | Optional architecture overrides. They must remain compatible with the saved weight shapes; normally infer them from the checkpoint. |
 | `nn_value(...; nmax=nothing)` | Infer cutoff by default. An explicit integer must match the loaded model's cutoff. Also accepted by `ansatz_log_amplitude`. |
 | `nn_values(...; nmax=nothing, chunk_size=1024)` | Same cutoff rule; positive integer chunk size limits configurations per forward pass. |

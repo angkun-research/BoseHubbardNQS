@@ -3,17 +3,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from pathlib import Path
 
-from pythonTest.NeuralNetworkClass import basis_to_one_hot
-from pythonTest.NeuralNetworkClass import FCNet, Conv1DNet, JastrowNet, RBMNet
+from pythonTest.NeuralNetworkClass import ARCH_BUILDERS, basis_to_one_hot
 
 MODEL_PATH = Path("data/bose_hubbard_nqs.pt")
 
-ARCH_BUILDERS = {
-    "FCNet": lambda L, C, H: FCNet(n_sites=L, channels=C, hidden_dim=H),
-    "JastrowNet": lambda L, C, H: JastrowNet(n_sites=L, channels=C),
-    "Conv1DNet": lambda L, C, H: Conv1DNet(n_sites=L, channels=C, hidden_dim=H),
-    "RBMNet": lambda L, C, H: RBMNet(n_sites=L, channels=C, n_hidden=H),
-}
 
 def build_model(arch, n_sites, nmax, hidden_dim=128):
     channels = nmax + 1

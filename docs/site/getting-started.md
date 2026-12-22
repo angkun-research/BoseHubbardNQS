@@ -90,7 +90,7 @@ conversion or second training run is needed.
 
 | Task | Python | Julia |
 | --- | --- | --- |
-| 1D log-MSE fitting | Supervised helper recipe in the [1D guide](model-1d.md#fit-a-small-ed-state-with-log-mse-and-adam) | Load its checkpoint with `load_nn` |
+| 1D log-MSE fitting | [`TrainEDstates.py`](model-1d.md#fit-a-small-ed-state-with-log-mse-and-adam) | Load its checkpoint with `load_nn` |
 | 1D energy-based VMC | `TrainVMCstates.py` | Load its checkpoint with `load_nn`; no dedicated 1D training wrapper |
 | 2D log-MSE / VMC / measurements | `train_ed.py` / `train.py` / `evaluate.py` | `train_ed_2d` / `train_vmc_2d` / `evaluate_2d` delegate to those Python programs |
 | Scalar / batch inference | [1D reopening example](model-1d.md#reopen-the-same-checkpoint-in-python) / [2D reopening example](model-2d.md#reopen-the-same-checkpoint-in-python) | `nn_value` / `nn_values` for either dimension |

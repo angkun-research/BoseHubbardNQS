@@ -2,9 +2,9 @@
 
 ## 1D entry points
 
-`pythonTest/TrainVMCstates.py` is the checkpoint-producing 1D VMC CLI.
-`pythonTest/NeuralNetworkClass.py` defines the four supported VMC model families
-and checkpoint metadata. The Julia bridge uses these same classes.
+`pythonTest/TrainEDstates.py` and `pythonTest/TrainVMCstates.py` save checkpoints
+for Julia's `load_nn`. Both use the [same model classes](../model-1d.md#supported-nqs-ansatzes)
+from `pythonTest/NeuralNetworkClass.py` and default to `--U-over-t 3.275`.
 
 Use `--help` on training entry points for current argument names. The
 [workflow guide](../python.md) provides complete runnable commands.

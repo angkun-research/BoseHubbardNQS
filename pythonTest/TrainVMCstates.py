@@ -12,32 +12,21 @@ import random
 import numpy as np
 import torch
 
-from NeuralNetworkClass import FCNet, JastrowNet, Conv1DNet, RBMNet, save_model
+from NeuralNetworkClass import ARCH_BUILDERS, save_model
+from training_cli import parse_training_args
 from utils import pick_best_device
 from vmc_utils_gpu import (
     generate_initial_state, Obtain_Sampling_batch_gpu, native_vmc_update, sr_update_optimizer,
 )
 
 
-ARCH_BUILDERS = {
-    "FCNet": lambda L, C, h: FCNet(n_sites=L, channels=C, hidden_dim=h),
-    "JastrowNet": lambda L, C, h: JastrowNet(n_sites=L, channels=C),
-    "Conv1DNet": lambda L, C, h: Conv1DNet(n_sites=L, channels=C, hidden_dim=h),
-    "RBMNet": lambda L, C, h: RBMNet(n_sites=L, channels=C, n_hidden=h),
-}
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arch", choices=list(ARCH_BUILDERS), default="FCNet")
-    for name, default in (("L", 4), ("Ntot", 4), ("Nmax", 4), ("hidden_dim", 64),
-                          ("epochs", 100), ("n_walkers", 64), ("n_steps", 32),
+    for name, default in (("epochs", 100), ("n_walkers", 64), ("n_steps", 32),
                           ("burnin_steps", 32), ("eval_every", 10), ("seed", 123)):
         parser.add_argument(f"--{name}", type=int, default=default)
-    for name, default in (("t", 1.0), ("U", 2.0), ("mu", 0.0), ("lr", 5e-3), ("tau", 1e-3)):
+    for name, default in (("lr", 5e-3), ("tau", 1e-3)):
         parser.add_argument(f"--{name}", type=float, default=default)
-    parser.add_argument("--pbc", action="store_true", default=True)
-    parser.add_argument("--no-pbc", dest="pbc", action="store_false")
     parser.add_argument("--update_method", choices=["sr", "native"], default="sr")
     parser.add_argument("--optimizer", "--native_opt", choices=["adam", "sgd"],
                         help="optimizer for either update method (default: sr=sgd, native=adam)")
@@ -47,7 +36,7 @@ def main():
     parser.add_argument("--output", type=Path, default=(
         Path(__file__).resolve().parents[1] / "data" / "bose_hubbard_vmc_nqs.pt"
     ))
-    args = parser.parse_args()
+    args = parse_training_args(parser, hidden_dim=64, nmax=4)
     if (min(args.L, args.hidden_dim, args.epochs, args.n_walkers, args.n_steps, args.eval_every) <= 0
             or args.Nmax < 0 or not 0 <= args.Ntot <= args.L * args.Nmax
             or args.burnin_steps < 0 or args.lr <= 0 or args.tau <= 0

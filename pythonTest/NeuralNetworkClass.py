@@ -1,3 +1,4 @@
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -286,3 +287,106 @@ class ViTNet(nn.Module):
         log_amp = self.head(h[:, 0]).squeeze(-1)      # use CLS token
 
         return log_amp
+
+
+class DihedralConv1D(nn.Module):
+    """Three circular layers on a ring with shared weights across orientations."""
+
+    def __init__(self, channels, width):
+        super().__init__()
+        self.lift = nn.Conv1d(channels, width, 3, padding=1, padding_mode="circular")
+        self.group_conv = nn.Conv1d(2 * width, width, 3, dilation=2, padding=2, padding_mode="circular")
+        self.group_conv_d4 = nn.Conv1d(2 * width, width, 3, dilation=4, padding=4, padding_mode="circular")
+        self.readout = nn.Linear(width, 1)
+
+    @staticmethod
+    def mix_orientations(layer, direct, reflected):
+        # Align the opposite orientation with each output's local frame.
+        # The first and second channel blocks learn same- and opposite-orientation kernels.
+        direct_input = torch.cat((direct, reflected.flip(-1)), dim=1)
+        reflected_input = torch.cat((reflected, direct.flip(-1)), dim=1)
+        oriented = torch.cat((direct_input, reflected_input), dim=0)
+        return F.silu(layer(oriented)).chunk(2, dim=0)
+
+    def site_features(self, configurations):
+        """Return (batch, orientation, channel, site) in common site coordinates.
+
+        A rotation rolls the site axis. Reflection i -> L-1-i flips the site
+        axis and swaps the two orientations.
+        """
+        sites = configurations.transpose(1, 2)
+        direct, reflected = F.silu(self.lift(torch.cat((sites, sites.flip(-1)), dim=0))).chunk(2, dim=0)
+        direct, reflected = self.mix_orientations(self.group_conv, direct, reflected)
+        direct, reflected = self.mix_orientations(self.group_conv_d4, direct, reflected)
+        return torch.stack((direct, reflected.flip(-1)), dim=1)
+
+    def forward(self, configurations):
+        return self.readout(self.site_features(configurations).mean(dim=(1, 3))).squeeze(-1)
+
+
+class _GutzwillerJastrowTerms:
+    def init_jastrow(self, length, channels, template):
+        if length < 4 or length % 2:
+            raise ValueError("GJ requires an even ring of at least four sites")
+        pairs = length // 2 - 1
+        self.onsite_coefficient = nn.Parameter(template.new_zeros(()))
+        self.pair_coefficients = nn.Parameter(template.new_zeros((pairs,)))
+        self.isolated_coefficient = nn.Parameter(template.new_zeros(()))
+        self.register_buffer("centered_occupations",
+                             torch.arange(channels, dtype=template.dtype, device=template.device) - 1,
+                             persistent=False)
+        self.register_buffer("condensate_by_occupation",
+                             template.new_tensor([-0.5 * math.lgamma(n + 1) for n in range(channels)]),
+                             persistent=False)
+        sites = torch.arange(length, device=template.device)
+        distances = torch.arange(1, pairs + 1, device=template.device)[:, None]
+        self.register_buffer("pair_sites", (sites + distances) % length, persistent=False)
+
+    def jastrow_log_amplitude(self, configurations):
+        # The occupation histogram makes the condensate independent of site ordering.
+        condensate = configurations.sum(dim=-2) @ self.condensate_by_occupation
+        density = configurations @ self.centered_occupations
+        onsite = -0.5 * density.square().sum(dim=-1)
+        # Only r < L/2 is fitted. At N=L, the missing pair sum is fixed by the other sums.
+        pairs = -(density.unsqueeze(-2) * density[..., self.pair_sites]).sum(dim=-1)
+        excess, holes = density > 0, density == -1
+        isolated_excess = excess & ~(holes.roll(1, -1) | holes.roll(-1, -1))
+        isolated_holes = holes & ~(excess.roll(1, -1) | excess.roll(-1, -1))
+        isolated = -(isolated_excess | isolated_holes).sum(dim=-1)
+        return (condensate + self.onsite_coefficient * onsite + pairs @ self.pair_coefficients
+                + self.isolated_coefficient * isolated)
+
+
+class GutzwillerJastrow(_GutzwillerJastrowTerms, nn.Module):
+    """Fixed-number condensate times the classical factor from GJDihedralConv1D."""
+
+    def __init__(self, length, channels):
+        super().__init__()
+        self.init_jastrow(length, channels, torch.empty(()))
+
+    def forward(self, configurations):
+        return self.jastrow_log_amplitude(configurations)
+
+
+class GJDihedralConv1D(_GutzwillerJastrowTerms, DihedralConv1D):
+    """Fixed-number condensate times a trainable Jastrow and dihedral CNN residual."""
+
+    def __init__(self, length, channels, width=6):
+        super().__init__(channels, width)
+        self.init_jastrow(length, channels, self.readout.weight)
+        nn.init.zeros_(self.readout.weight)
+        nn.init.zeros_(self.readout.bias)
+
+    def forward(self, configurations):
+        return self.jastrow_log_amplitude(configurations) + super().forward(configurations)
+
+
+# Shared by both 1D trainers and the Julia checkpoint loader.
+# Builders receive (number of sites, Nmax + 1, hidden dimension or CNN width).
+ARCH_BUILDERS = {
+    "FCNet": FCNet,
+    "JastrowNet": lambda L, C, h: JastrowNet(L, C),
+    "Conv1DNet": Conv1DNet,
+    "RBMNet": RBMNet,
+    "GJDihedralConv1D": GJDihedralConv1D,
+}

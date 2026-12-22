@@ -28,12 +28,12 @@ def settings(arch):
 class BridgeTests(unittest.TestCase):
     def test_1d_roundtrip_batch_and_validation(self):
         torch.manual_seed(123)
-        configs = np.array([[0, 2, 0], [1, 0, 0], [2, 1, 0]], dtype=np.int64)
+        configs = np.array([[0, 2, 0], [1, 0, 0], [2, 1, 0], [1, 1, 0]], dtype=np.int64)
         for arch in one.ARCH_BUILDERS:
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
-                model = one.build_model(arch, 3, 2, 4).eval()
+                model = one.build_model(arch, 4, 2, 4).eval()
                 path = Path(directory) / 'model.pt'
-                torch.save(dict(arch=arch, n_sites=3, nmax=2, hidden_dim=4,
+                torch.save(dict(arch=arch, n_sites=4, nmax=2, hidden_dim=4,
                                 state_dict=model.state_dict()), path)
                 loaded = one.load_model(path, device='cpu')
                 scalar = [one.predict_scalar(loaded, c) for c in configs.T]

@@ -43,7 +43,8 @@ VMC instead samples the network and minimizes its energy. Both use the same
 ansatz; changing the training objective does not require a second network
 implementation.
 
-The supported 1D VMC families are FCNet, JastrowNet, Conv1DNet and RBMNet.
+The 1D ED and VMC trainers support FCNet, JastrowNet, Conv1DNet, RBMNet and
+[GJDihedralConv1D](model-1d.md#gj-cnn).
 The 2D implementation includes FCNet, JastrowNet, Conv2DNet, RBMNet,
 TransformerNet, Conv2DTransformerNet and GroupEquivariantConv2DNet.
 

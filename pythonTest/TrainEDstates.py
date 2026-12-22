@@ -1,13 +1,15 @@
+"""Train a 1D NQS against dense ED on small lattices and save a Julia-ready checkpoint."""
+import argparse
+from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import TensorDataset, DataLoader
 
 from BoseHubbardED import exact_ground_state, basis_to_one_hot
-from NeuralNetworkClass import FCNet,JastrowNet, Conv1DNet, RBMNet
-from NeuralNetworkClass import save_model
+from NeuralNetworkClass import ARCH_BUILDERS, save_model
+from training_cli import parse_training_args
 from utils import pick_best_device
-from pathlib import Path
 
 def make_ed_dataset(L, Ntot, Nmax, t, U, mu=0.0, pbc=True, target="amplitude", eps=1e-12):
     energy, psi0, basis, H = exact_ground_state(
@@ -63,7 +65,7 @@ def train_model_on_ed(
         loss.backward()
         optimizer.step()
 
-        if epoch % (epochs // 10) == 0  or epoch == epochs - 1:
+        if epoch % max(1, epochs // 10) == 0 or epoch == epochs - 1:
             print(f"epoch={epoch:4d}  loss={loss.item():.6e}")
 
     return model
@@ -108,66 +110,36 @@ def compare_predictions(model, x, y, target="amplitude", device="cpu"):
     print(f"normalized overlap: {overlap.item():.6e}")
     return mse.item(), overlap.item(), logZ.item()
 
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--epochs", type=int, default=10000)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--output", type=Path, default=Path("data/bose_hubbard_nqs.pt"))
+    args = parse_training_args(parser, hidden_dim=128, nmax=3)
+    if (min(args.L, args.hidden_dim, args.epochs) <= 0 or args.lr <= 0
+            or not 0 < args.Ntot < args.L * args.Nmax or args.L < 2):
+        parser.error("dense ED needs at least two basis states and positive training parameters")
+
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    device = pick_best_device() if args.device == "auto" else torch.device(args.device)
+    model = ARCH_BUILDERS[args.arch](args.L, args.Nmax + 1, args.hidden_dim)
+    x, y, energy, _, _ = make_ed_dataset(
+        args.L, args.Ntot, args.Nmax, args.t, args.U, args.mu, args.pbc, target="logabs"
+    )
+    train_model_on_ed(model, x, y, target="logabs", lr=args.lr, epochs=args.epochs, device=device)
+    mse, overlap, _ = compare_predictions(model, x, y, target="logabs", device=device)
+    if not np.isfinite([mse, overlap]).all():
+        raise RuntimeError("Non-finite ED fit; checkpoint not saved")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    settings = {**vars(args), "output": str(args.output), "device": str(device)}
+    save_model(args.output, model.cpu().eval(), args.arch, args.L, args.Nmax, args.hidden_dim,
+               extra={"training_method": "ed", "target": "logabs", "settings": settings,
+                      "ed_energy": float(energy), "mse": mse, "overlap": overlap})
+
+
 if __name__ == "__main__":
-    DEVICE = pick_best_device()
-    print(f"Using device: {DEVICE}")
-
-    L = 3 #8
-    Nmax = 3 #8
-    Ntot = 3 #8
-    t = 1.0
-    U_model = 3.3578
-    U = U_model/2 #2.0
-    mu = 0.0
-    pbc = True
-
-    target = "logabs"  #"amplitude"
-
-    x, y, energy, basis, psi0 = make_ed_dataset(
-        L=L, Ntot=Ntot, Nmax=Nmax, t=t, U=U, mu=mu, pbc=pbc, target=target
-    )
-
-    hidden_dim = 128
-
-    # Choose one: "FCNet", "JastrowNet", "Conv1DNet", "RBMNet"
-    arch_name = "FCNet"
-
-    arch_builders = {
-        "FCNet":       lambda: FCNet(n_sites=L, channels=Nmax + 1, hidden_dim=hidden_dim),
-        "JastrowNet":  lambda: JastrowNet(n_sites=L, channels=Nmax + 1),
-        "Conv1DNet":   lambda: Conv1DNet(n_sites=L, channels=Nmax + 1, hidden_dim=hidden_dim),
-        "RBMNet":      lambda: RBMNet(n_sites=L, channels=Nmax + 1, n_hidden=hidden_dim),
-    }
-
-    print(f"Using architecture: {arch_name}")
-    model = arch_builders[arch_name]()
-    model = train_model_on_ed(
-        model, x, y, target=target, lr=1e-3, epochs=10000, device=DEVICE
-    )
-
-    _, _, logZ = compare_predictions(model, x, y, target=target, device=DEVICE)
-    # test a single state
-    teststate = [1 for _ in range(L)]#[1,2,3,4,0,0,0,0]
-    teststate[0] = 2
-    def single_state_eval_logabs(teststate, logZ):
-        state_x = basis_to_one_hot([teststate], n_sites=L, nmax=Nmax)
-        state_x_tensor = torch.as_tensor(state_x, dtype=torch.float32, device=DEVICE)
-        logpsi_raw = model(state_x_tensor).reshape(())
-
-        # 3) Normalized quantities
-        logamp_norm = logpsi_raw - 0.5 * logZ
-        amp_norm = torch.exp(logamp_norm)
-        prob = torch.exp(2.0 * logamp_norm)
-        print(f"State: {teststate} amp_norm={amp_norm.item():.6e}  prob={prob.item():.6e}")
-
-    teststate0 = [1 for _ in range(L)]
-    teststate1 = teststate0.copy()
-    teststate1[0] = 2
-    teststate2 = teststate0.copy()
-    teststate2[0] = 0
-    single_state_eval_logabs(teststate0, logZ)
-    single_state_eval_logabs(teststate1, logZ)
-    single_state_eval_logabs(teststate2, logZ)
-
-    MODEL_PATH = Path("data/bose_hubbard_nqs.pt")
-    save_model(MODEL_PATH, model, arch_name, L, Nmax, hidden_dim)
+    main()

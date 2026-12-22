@@ -77,6 +77,49 @@ error. Both calls return **unnormalized real log amplitudes** as `Float64`
 values. The batch matrix has shape `(sites, walkers)` and results preserve
 column order.
 
+### 1D training defaults
+
+For every architecture, `TrainEDstates.py` and `TrainVMCstates.py` default to
+a periodic four-site chain with `Ntot=L`. Set the physical ratio directly with
+**`--U-over-t 3.275`**. This unit-filling BKT reference is the default.
+Both trainers convert the ratio to the coefficient of $n(n-1)$ automatically.
+
+Older commands using `--U` still specify $U_{\rm model}/2$. Use only one
+interaction flag. At `--t 0`, the ratio is undefined, so specify `--U`.
+Both values are recorded in new checkpoints under `extra.settings`.
+
+### Gutzwiller–Jastrow × CNN
+
+`GJDihedralConv1D` requires even $L \ge 4$ and defaults to CNN width 6.
+It enforces ring symmetry even with `--no-pbc`, which can bias open-chain results.
+Use dense ED only for small sectors. The 16-site VMC run is a demonstration.
+If you already have `data/gj_cnn_BKT_L16.pt`, run `./julia-local example/GJCNN.jl`
+directly. Checkpoints are excluded from Git.
+
+```bash
+.venv/bin/python pythonTest/test_gj_cnn.py
+.venv/bin/python pythonTest/TrainEDstates.py \
+  --arch GJDihedralConv1D --hidden_dim 6 --L 8 --Ntot 8 --Nmax 4 --U-over-t 3.275 \
+  --epochs 1000 --device cpu --output data/gj_cnn_BKT_ED_L8.pt
+.venv/bin/python pythonTest/TrainVMCstates.py \
+  --arch GJDihedralConv1D --hidden_dim 6 --L 16 --Ntot 16 --Nmax 6 --U-over-t 3.275 \
+  --epochs 256 --lr 0.025 --tau 0.1 --n_walkers 128 --n_steps 4 \
+  --burnin_steps 8 --device cpu --output data/gj_cnn_BKT_L16.pt
+./julia-local example/GJCNN.jl
+```
+
+Choose a distinct `--output` for each run you want to keep. Reusing a path
+overwrites it. Both trainers save the model dimensions and training settings.
+Julia reads the dimensions from each checkpoint.
+
+```julia
+using BoseHubbardNQS
+ed = load_nn("data/gj_cnn_BKT_ED_L8.pt")
+vmc = load_nn("data/gj_cnn_BKT_L16.pt")
+nn_value(ed, ones(Int, 8))
+nn_value(vmc, ones(Int, 16))
+```
+
 ## Two-dimensional models
 
 Run a small 2D workflow from Julia using the same launcher.
@@ -120,12 +163,12 @@ training result, call `load_nn_2d(result["paths"]["checkpoint"])`.
 The 2D families are FCNet, JastrowNet, Conv2DNet, RBMNet, TransformerNet,
 Conv2DTransformerNet and GroupEquivariantConv2DNet. The GCNN uses D4-tied local
 filters: squares have D4 symmetry and rectangles have D2 lattice symmetry.
-Both axes must be periodic for GCNN. The existing four 1D VMC families remain
-FCNet, JastrowNet, Conv1DNet and RBMNet.
+Both axes must be periodic for GCNN. The 1D ED and VMC trainers support
+FCNet, JastrowNet, Conv1DNet, RBMNet and GJDihedralConv1D.
 
 ## Important conventions
 
-- 1D uses `U*n*(n-1)`; 2D uses `U*n*(n-1)/2`. Match interactions with
+- The legacy 1D `--U` option uses `U*n*(n-1)`; 2D uses `U*n*(n-1)/2`. Match interactions with
   `U_1D = U_2D/2`. Device selection and loading do not convert this convention.
 - The occupation cutoff is inclusive. Sampling preserves `Ntot`; raw inference
   has no number projection. Normalize over a specified sector, not per batch.
