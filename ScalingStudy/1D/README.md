@@ -30,7 +30,7 @@ measurement is retained as a decay diagnostic.
 
 ## Hybrid capacity scaling
 
-Updated December 21, 2026. Each cell gives the **smallest observed passing
+Updated December 22, 2026. Each cell gives the **smallest observed passing
 parameter count (CNN width)** for Gutzwiller–Jastrow × DihedralConv1D
 (GJ × CNN). These are upper bounds under the tested training budgets.
 
@@ -39,7 +39,7 @@ parameter count (CNN width)** for Gutzwiller–Jastrow × DihedralConv1D
 | 16 | 47 (1) | 47 (1) | 193 (3) |
 | 24 | 51 (1) | 51 (1) | 306 (4) |
 | 32 | 55 (1) | 116 (2) | 443 (5) |
-| 48 | 63 (1) | 124 (2) | 608 (6) |
+| 48 | 63 (1) | 124 (2) | 451 (5) |
 | 64 | 71 (1) | 132 (2) | 459 (5) |
 
 **Superfluid and BKT.** The listed passes used 1,024 stochastic
@@ -50,10 +50,19 @@ updates, training continued from saved weights for 1,024 more with
 fresh chains, learning rate 0.01 and ridge 0.001. These results count toward the
 continuation budget only and are excluded from cold-start capacity.
 
-At $L=16$, widths 1 and 2 did not qualify for larger trials. The smaller
-passing count at $L=64$ than at $L=48$ does not establish a decrease in
-required capacity. Widths 4 and 5 at $L=48$ and widths 3 and 4 at $L=64$
-remained unresolved.
+At $L=48$, ten additional width-5 runs under the same 2,048-update protocol
+lowered the observed upper bound from 608 parameters (width 6) to
+**451 (width 5)**. With two independent
+evaluations per final checkpoint, six new seeds passed (1201, 1203, 1206,
+1207, 1208, 1210) and four remained unresolved (1202, 1204, 1205, 1209).
+Including the earlier unresolved run (seed 707), 6 of 11 seeds passed
+and 5 remained unresolved, with no misses or numerical failures.
+
+Width 5 had at least one passing seed at each of $L=32,48,64$. We tested
+more seeds at $L=48$, so these results do not establish that the minimum
+width has plateaued. Width 4 at $L=48$ and widths 3 and 4 at
+$L=64$ remain unresolved. At $L=16$, widths 1 and 2 did not qualify for
+larger trials.
 
 For the [hybrid model](ed_fit.py) at this occupation cutoff, the
 [parameter count](ed_protocol.py) separates into two terms.
@@ -63,15 +72,12 @@ P(L,w)=\underbrace{L/2+1}_{\mathrm{GJ}}+
 \underbrace{12w^2+25w+1}_{\mathrm{CNN}}.
 $$
 
-Width 1 passed at every superfluid size. At BKT, width 1 was unresolved
-at $L=32,48,64$, and width 2 passed at each. At fixed width, the parameter
-count grows only through the Jastrow coefficients. For example, the 71
-parameters at $L=64$ comprise 33 GJ coefficients and 38 CNN parameters.
+At fixed width, the parameter count grows only through the Jastrow coefficients.
 
 ## Verified NQS results
 
 Each entry gives the largest passing ring and the smallest parameter count
-observed to pass there through December 21, 2026, excluding the matched controls below.
+observed to pass there through December 22, 2026, excluding the matched controls below.
 The passing counts are upper bounds under the tested training budgets.
 
 | Model | Superfluid | BKT | Deep Mott |
@@ -115,10 +121,21 @@ Jastrow, and isolated-defect terms. In exact-energy fits it passed in the
 superfluid at $L=8$ and narrowly missed the energy tolerance at $L=10$.
 In BKT and deep Mott, the energy missed even at $L=4$.
 
-In VMC, standalone GJ missed the energy target at $L=16,24,32,48,64$ in BKT
-and deep Mott. In the superfluid, both correlations passed at all tested
-sizes, while energy missed at $L=24,32,48,64$ and remained unresolved at
-$L=16$.
+In VMC, standalone GJ missed the energy target at all five sizes in both
+BKT and deep Mott. In the superfluid, both correlations passed at every
+size, but energy missed at $L=24,32,48,64$ and remained unresolved at
+$L=16$. Under the tested budgets, **GJ × CNN at width 1 passed all five
+superfluid cases**, including the energy target. At BKT, width 1 passed
+at $L=16,24$ and was unresolved at $L=32,48,64$, where width 2 passed.
+In deep Mott, width 1 did not qualify at $L=16$ for larger trials.
+
+**Even at width 1, the CNN adds more parameters than standalone GJ has
+at every size tested.** Width 1 means one feature channel per orientation
+in each of three convolutional layers. With `Nmax=6`, the layers have
+22, 7 and 7 parameters, and the linear readout adds 2, for **38 allocated
+parameters** independent of $L$. This includes the readout bias, which
+only shifts all log amplitudes by a constant. GJ has $L/2+1$ coefficients, so adding
+the CNN raises the count from 9 to 47 at $L=16$ and from 33 to 71 at $L=64$.
 
 ## Generalized two-body Jastrow
 
