@@ -388,5 +388,6 @@ ARCH_BUILDERS = {
     "JastrowNet": lambda L, C, h: JastrowNet(L, C),
     "Conv1DNet": Conv1DNet,
     "RBMNet": RBMNet,
+    "DihedralConv1D": lambda L, C, h: DihedralConv1D(C, h),
     "GJDihedralConv1D": GJDihedralConv1D,
 }
