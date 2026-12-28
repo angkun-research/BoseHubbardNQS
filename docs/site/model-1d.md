@@ -215,15 +215,16 @@ working directory and its parent directories are created automatically.
 For SR, replace the update and optimizer options with:
 
 ```text
---update_method sr --optimizer sgd --lr 0.005 --tau 0.001
+--update_method sr --optimizer sgd --lr 0.01 --tau 0.001
 ```
 
 These replace the corresponding options in the complete command; they are not
 standalone shell commands. `tau` regularizes the SR solve. This 1D implementation uses an uncentered, unnormalized Gram
 matrix; its `tau` and learning rate are not directly comparable to the 2D
 convention. See the [SR equations](physics.md#training-objectives-log-mse-and-vmc).
-Start with small networks because dense SR memory grows quadratically with
-parameter count and the 1D solve has no pre-allocation memory guard.
+SR solves in sample space when samples are fewer than parameters and in
+parameter space otherwise. The full Jacobian still needs memory proportional
+to the number of samples times the number of parameters.
 
 Use `--device auto` to let the 1D trainer select an NVIDIA GPU, or
 `--device cuda:0` to request one explicitly. The trainer's `auto` policy queries
@@ -241,13 +242,16 @@ and updates. This is distinct from the number of walkers.
 | `--pbc` / `--no-pbc` | Periodic / open hopping; periodic by default |
 | `--update_method` | `sr` (default) or `native` |
 | `--optimizer` (alias `--native_opt`) | `sgd` or `adam`; omitted selects SGD for SR and Adam for native |
-| `--epochs`, `--lr`, `--tau` | Updates, learning rate, SR regularization; defaults `100`, `0.005`, `0.001` |
-| `--n_walkers`, `--n_steps`, `--burnin_steps` | Parallel walkers, retained steps and burn-in steps per epoch; defaults `64`, `32`, `32` |
+| `--epochs`, `--lr`, `--tau` | Updates, learning rate, SR regularization; defaults `2048`, `0.01`, `0.001` |
+| `--n_walkers`, `--n_steps`, `--burnin_steps` | Parallel walkers, retained steps and burn-in steps per epoch; defaults `256`, `8`, `32` |
 | `--eval_every` | Progress interval; default `10` |
 | `--evaluation_batch_size` | Optional positive evaluation chunk size; omitted evaluates the full batch |
 | `--ed-reference` | Optional small-sector ED energy diagnostic; disabled by default |
 | `--device`, `--seed` | Execution device and random seed; defaults `auto`, `123` |
 | `--output` | Inference checkpoint; default `data/bose_hubbard_vmc_nqs.pt` under the repository |
+
+The defaults are a starting point. Check energy and correlations independently
+for your architecture and system size.
 
 These are the principal training options; run
 `.venv/bin/python pythonTest/TrainVMCstates.py --help` for the complete CLI.

@@ -209,7 +209,7 @@ def sr_gradient(J, E_loc, tau=1e-3, solve_dtype=torch.float64):
     No Jacobian centering, sample normalization, or extra factor of two. Solve in
     solve_dtype on J.device; MPS falls back to CPU for float64 only.
     Set solve_dtype=None to use J.dtype, as in NQSpy.
-    Dense parameter-space SR still requires O(parameters**2) storage.
+    Solve in sample space when there are fewer samples than parameters.
     """
     if solve_dtype is None:
         solve_dtype = J.dtype
@@ -217,10 +217,14 @@ def sr_gradient(J, E_loc, tau=1e-3, solve_dtype=torch.float64):
                     if J.device.type == "mps" and solve_dtype == torch.float64 else J.device)
     J_work = J.detach().to(device=solve_device, dtype=solve_dtype)
     E_work = E_loc.detach().to(device=solve_device, dtype=solve_dtype).reshape(-1)
-    S = J_work.T @ J_work
+    sample_space = J_work.shape[0] < J_work.shape[1]
+    # (J.T J + tau I)^-1 J.T = J.T (J J.T + tau I)^-1
+    S = J_work @ J_work.T if sample_space else J_work.T @ J_work
     S.diagonal().add_(tau)
-    f = J_work.T @ E_work
-    delta = torch.linalg.solve(S, f.unsqueeze(-1)).squeeze(-1)
+    rhs = E_work if sample_space else J_work.T @ E_work
+    delta = torch.linalg.solve(S, rhs)
+    if sample_space:
+        delta = J_work.T @ delta
     return delta.to(device=J.device, dtype=J.dtype)
 
 

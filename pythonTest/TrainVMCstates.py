@@ -22,10 +22,10 @@ from vmc_utils_gpu import (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name, default in (("epochs", 100), ("n_walkers", 64), ("n_steps", 32),
+    for name, default in (("epochs", 2048), ("n_walkers", 256), ("n_steps", 8),
                           ("burnin_steps", 32), ("eval_every", 10), ("seed", 123)):
         parser.add_argument(f"--{name}", type=int, default=default)
-    for name, default in (("lr", 5e-3), ("tau", 1e-3)):
+    for name, default in (("lr", 1e-2), ("tau", 1e-3)):
         parser.add_argument(f"--{name}", type=float, default=default)
     parser.add_argument("--update_method", choices=["sr", "native"], default="sr")
     parser.add_argument("--optimizer", "--native_opt", choices=["adam", "sgd"],
@@ -49,6 +49,8 @@ def main():
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     device = pick_best_device() if args.device == "auto" else torch.device(args.device)
+    if device.type == "cuda":
+        torch.backends.cudnn.allow_tf32 = False
     print(f"Using device: {device}; arch={args.arch}; update={args.update_method}; "
           f"optimizer={args.optimizer}; seed={args.seed}")
     model = ARCH_BUILDERS[args.arch](args.L, args.Nmax + 1, args.hidden_dim).to(device)

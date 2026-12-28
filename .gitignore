@@ -16,6 +16,7 @@ src/__pycache__/
 .CondaPkg/
 
 .claude/
+/AGENTS.md
 
 # Documentation source and CI are tracked; generated sites stay local.
 .venv-docs/

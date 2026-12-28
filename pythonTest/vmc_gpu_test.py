@@ -180,8 +180,14 @@ class GPUVMCRegressionTests(unittest.TestCase):
         expected = torch.linalg.solve(J.T @ J + 0.1 * torch.eye(
             J.shape[1], device=self.device, dtype=J.dtype
         ), J.T @ centered)
-        torch.testing.assert_close(sr_gradient(J, centered, 0.1), expected)
-        torch.testing.assert_close(sr_gradient(J, centered, 0.1).float(), scalar_sr_gradient(J, centered, 0.1))
+        # Repeating the batch and scaling the ridge equally preserves the SR direction.
+        for copies in (1, 2, 3):  # 3, 6 or 9 samples for 6 parameters
+            with patch("torch.linalg.solve", wraps=torch.linalg.solve) as solve:
+                actual = sr_gradient(J.repeat(copies, 1), centered.repeat(copies), 0.1 * copies)
+            size = min(copies * len(J), J.shape[1])
+            self.assertEqual(solve.call_args.args[0].shape, (size, size))
+            torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(expected.float(), scalar_sr_gradient(J, centered, 0.1))
         # NQSpy's optional solve dtype must preserve output dtype and device.
         for dtype in (None, torch.float32):
             direction = sr_gradient(J, centered, 0.1, solve_dtype=dtype)

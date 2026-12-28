@@ -36,7 +36,7 @@ The `Ntot=8`, `Nmax=4` sector has 5,475 basis states. After training, each saved
 | Conv1DNet | 8,769 | 6.03 | −6.911563 | −0.863945 | 0.548201 | 0.945173 |
 | RBMNet | 1,352 | 5.20 | −6.824117 | −0.853015 | 0.635648 | 0.937768 |
 
-Overlap means `|⟨a|psi_ED⟩|`, without squaring. It is computed after sector normalization. The ED reference is specific to `Nmax=4`, whereas the historical supervised-training table in `AGENTS.md` uses `Nmax=8`.
+Overlap means `|⟨a|psi_ED⟩|`, without squaring. It is computed after sector normalization. The ED reference is specific to `Nmax=4`.
 
 Conv1DNet has the lowest exact eight-site energy in this short run, with the most parameters. All four models remain above ED after 100 epochs. This is a useful training sanity check, not evidence of convergence.
 
@@ -168,3 +168,14 @@ The existing four-test regression suite passed on CPU during the initial project
 The suite checks local energies against ED and scalar math, proposal conservation/symmetry, sampling/cache/gradient behavior, and SR/native update calculations. The architecture comparisons above use the native update only; passing SR regression tests is not a larger-system SR performance benchmark.
 
 Further accuracy studies should use longer training, multiple training seeds, a validated DMRG reference at sixteen sites, and sampling diagnostics before reporting error bars or architecture rankings. These are follow-up experiments, not part of the quick baseline reported here.
+
+## Historical eight-site supervised ED results
+
+These earlier fits used the same Hamiltonian at `L=Ntot=8` with a larger
+cutoff (`Nmax=8`), `target=logabs`, learning rate 0.001 and 10,000 epochs.
+They were not rerun for the VMC benchmark.
+
+| Metric | FCNet | JastrowNet | Conv1DNet | RBMNet |
+| --- | ---: | ---: | ---: | ---: |
+| MSE | 6.398577e-04 | 5.374164e-03 | 2.953705e-04 | 4.151604e-03 |
+| Overlap | 9.994203e-01 | 9.972393e-01 | 9.999396e-01 | 9.973432e-01 |
