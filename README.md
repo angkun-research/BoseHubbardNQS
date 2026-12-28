@@ -90,6 +90,10 @@ Both values are recorded in new checkpoints under `extra.settings`.
 
 ### Gutzwiller–Jastrow × CNN
 
+The [1D scaling study](ScalingStudy/1D/README.md) uses the same three-layer CNN
+with dilations 1, 2 and 4. The example below uses width 6 for demonstration.
+The study reports passing checkpoints at smaller widths.
+
 `GJDihedralConv1D` requires even $L \ge 4$ and defaults to CNN width 6.
 It enforces ring symmetry even with `--no-pbc`, which can bias open-chain results.
 Use dense ED only for small sectors. The 16-site VMC run is a demonstration.

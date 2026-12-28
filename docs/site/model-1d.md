@@ -41,6 +41,10 @@ All produce an unnormalized scalar log amplitude.
 
 ### GJ CNN
 
+The [1D scaling study](https://github.com/angkun-research/BoseHubbardNQS/blob/main/ScalingStudy/1D/README.md) uses the same three-layer CNN
+with dilations 1, 2 and 4. The example below uses width 6 for demonstration.
+The study reports passing checkpoints at smaller widths.
+
 GJ × CNN uses even rings with at least four sites. It retains translation and
 reflection symmetry even with `--no-pbc`. This unit-filled example uses the
 physical BKT reference $U_{\rm model}/t=3.275$.

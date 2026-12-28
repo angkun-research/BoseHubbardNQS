@@ -4,10 +4,10 @@ We compare the MPS bond dimension and neural-network parameter count needed
 to match ground-state energy and one-body correlations on periodic rings.
 The calculations use zero temperature, unit filling, and inclusive onsite
 cutoff `Nmax=6`. The superfluid, BKT, and deep-Mott cases use $U/t=2$, $3.275$,
-and $8$, respectively. Here $U$ multiplies $n_i(n_i-1)/2$. The legacy 1D VMC
-code takes $U/2$.
+and $8$, respectively. Here $U$ multiplies $n_i(n_i-1)/2$. The 1D trainers accept
+the physical ratio directly via `--U-over-t`.
 
-[Critical behavior](../../docs/site/critical-behavior.md) · [Next experiments](#next-experiments)
+[Critical behavior](../../docs/site/critical-behavior.md) · [CNN ablations](#cnn-ablations)
 
 ## Accuracy criteria
 
@@ -30,54 +30,72 @@ measurement is retained as a decay diagnostic.
 
 ## Hybrid capacity scaling
 
-Updated December 22, 2026. Each cell gives the **smallest observed passing
-parameter count (CNN width)** for Gutzwiller–Jastrow × DihedralConv1D
-(GJ × CNN). These are upper bounds under the tested training budgets.
+**We retain the three-layer GJ × CNN as the reference architecture.**
+At least one checkpoint passed at every tested size using width 1 for
+superfluid and BKT and width 3 for deep Mott. The [model](../../pythonTest/NeuralNetworkClass.py)
+combines a Gutzwiller–Jastrow factor with three size-3 circular convolutions
+at dilations 1, 2 and 4. Its CNN covers 15 sites and shares weights across
+reflections.
+
+Each cell gives the **smallest observed passing parameter count (CNN width)**
+through December 25, 2026. These are upper bounds under the tested budgets.
+The search effort varied across sizes. A pass establishes feasibility at
+that size, without establishing a minimum width or asymptotic scaling.
 
 | Sites | Superfluid ($U/t=2$) | BKT ($U/t=3.275$) | Deep Mott ($U/t=8$) |
 | ---: | ---: | ---: | ---: |
 | 16 | 47 (1) | 47 (1) | 193 (3) |
-| 24 | 51 (1) | 51 (1) | 306 (4) |
-| 32 | 55 (1) | 116 (2) | 443 (5) |
-| 48 | 63 (1) | 124 (2) | 451 (5) |
-| 64 | 71 (1) | 132 (2) | 459 (5) |
+| 24 | 51 (1) | 51 (1) | 197 (3) |
+| 32 | 55 (1) | 55 (1) | 201 (3) |
+| 48 | 63 (1) | 63 (1) | 209 (3) |
+| 64 | 71 (1) | 71 (1) | 217 (3) |
 
-**Superfluid and BKT.** The listed passes used 1,024 stochastic
-reconfiguration (SR) updates from a fresh start.
-
-**Deep Mott.** Every listed pass used 2,048 total updates. After 1,024
-updates, training continued from saved weights for 1,024 more with
-fresh chains, learning rate 0.01 and ridge 0.001. These results count toward the
-continuation budget only and are excluded from cold-start capacity.
-
-At $L=48$, ten additional width-5 runs under the same 2,048-update protocol
-lowered the observed upper bound from 608 parameters (width 6) to
-**451 (width 5)**. With two independent
-evaluations per final checkpoint, six new seeds passed (1201, 1203, 1206,
-1207, 1208, 1210) and four remained unresolved (1202, 1204, 1205, 1209).
-Including the earlier unresolved run (seed 707), 6 of 11 seeds passed
-and 5 remained unresolved, with no misses or numerical failures.
-
-Width 5 had at least one passing seed at each of $L=32,48,64$. We tested
-more seeds at $L=48$, so these results do not establish that the minimum
-width has plateaued. Width 4 at $L=48$ and widths 3 and 4 at
-$L=64$ remain unresolved. At $L=16$, widths 1 and 2 did not qualify for
-larger trials.
-
-For the [hybrid model](ed_fit.py) at this occupation cutoff, the
-[parameter count](ed_protocol.py) separates into two terms.
+The [allocated parameter count](ed_protocol.py) at `Nmax=6` is
 
 $$
 P(L,w)=\underbrace{L/2+1}_{\mathrm{GJ}}+
 \underbrace{12w^2+25w+1}_{\mathrm{CNN}}.
 $$
 
-At fixed width, the parameter count grows only through the Jastrow coefficients.
+Only the Jastrow count grows with $L$ at fixed width. The passing
+configurations above use $L/2+39$ parameters in the two gapless phases
+and $L/2+185$ in deep Mott.
+
+**Training budgets.** Superfluid and BKT used 1,024 stochastic
+reconfiguration (SR) updates from a fresh start. Deep Mott used 1,024
+updates followed by 1,024 more from saved weights with fresh chains,
+learning rate 0.01 and ridge 0.001. Mott passes count toward the
+continuation budget only.
+
+### Follow-up seed trials
+
+Each row reports ten additional seeds at the original evaluation length.
+An unresolved interval overlaps an acceptance boundary. The table keeps
+the longer BKT evaluation separate to avoid counting any seed twice.
+
+| Phase | Sites | Width | Seeds | Pass | Miss | Unresolved |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| BKT | 32 | 1 | 2301–2310 | 6 | 2 | 2 |
+| BKT | 48 | 1 | 2311–2320 | 4 | 2 | 4 |
+| BKT | 64 | 1 | 2321–2330 | 0 | 4 | 6 |
+| Deep Mott | 24 | 3 | 2501–2510 | 3 | 7 | 0 |
+| Deep Mott | 32 | 3 | 2411–2420 | 1 | 8 | 1 |
+| Deep Mott | 48 | 3 | 2421–2430 | 1 | 5 | 4 |
+| Deep Mott | 64 | 3 | 2431–2440 | 3 | 2 | 5 |
+| Deep Mott | 32 | 4 | 2401–2410 | 0 | 7 | 3 |
+| Deep Mott | 48 | 4 | 2331–2340 | 2 | 1 | 7 |
+| Deep Mott | 64 | 4 | 2341–2350 | 7 | 0 | 3 |
+| Deep Mott | 48 | 5 | 1201–1210 | 6 | 0 | 4 |
+
+**BKT at 64 sites.** We reevaluated the six unresolved width-1 checkpoints
+with two fresh sampling streams and 16,384 measurement steps per chain
+instead of 8,192. Seed 2324 passed and five remained unresolved. This
+longer evaluation accounts for the 71-parameter entry above.
 
 ## Verified NQS results
 
 Each entry gives the largest passing ring and the smallest parameter count
-observed to pass there through December 22, 2026, excluding the matched controls below.
+observed to pass there through December 25, 2026, excluding the matched controls below.
 The passing counts are upper bounds under the tested training budgets.
 
 | Model | Superfluid | BKT | Deep Mott |
@@ -87,7 +105,7 @@ The passing counts are upper bounds under the tested training budgets.
 | Translation-only Conv1D | $L=32$, 1,002 | $L=32$, 30,292 | $L=64$, 14,430 |
 | DihedralConv1D | $L=48$, 60,551 | $L=32$, 30,038 | $L=64$, 14,723 |
 | Generalized two-body Jastrow | $L=48$, 679 | No verified pass | No verified pass |
-| Gutzwiller–Jastrow × DihedralConv1D | $L=64$, 71 | $L=64$, 132 | $L=64$, 459 |
+| Gutzwiller–Jastrow × DihedralConv1D | $L=64$, 71 | $L=64$, 71 | $L=64$, 217 |
 
 The width-12 hybrid passed at all tested sizes in all three phases. Its
 deep-Mott passes at all five sizes used 2,048 total SR updates with a
@@ -125,8 +143,7 @@ In VMC, standalone GJ missed the energy target at all five sizes in both
 BKT and deep Mott. In the superfluid, both correlations passed at every
 size, but energy missed at $L=24,32,48,64$ and remained unresolved at
 $L=16$. Under the tested budgets, **GJ × CNN at width 1 passed all five
-superfluid cases**, including the energy target. At BKT, width 1 passed
-at $L=16,24$ and was unresolved at $L=32,48,64$, where width 2 passed.
+superfluid cases**, including the energy target.
 In deep Mott, width 1 did not qualify at $L=16$ for larger trials.
 
 **Even at width 1, the CNN adds more parameters than standalone GJ has
@@ -199,15 +216,58 @@ The gapless brackets allow
 overlapping scaling trends through $L=48$, and the differing $L=64$ brackets
 leave the asymptotic exponents unresolved.
 
-## Next experiments
+## CNN ablations
 
-**Deferred — cross-phase weight comparison.** Fix the CNN width and ring
-size, match the training protocol and use passing checkpoints in all three
-phases. The exploratory width-12 comparison at $L=32$ used a Mott checkpoint
-that missed the energy target. Agree on how to normalize and compare the
-GJ and CNN weights before running the study. CNN features can also represent
-short-range GJ effects, so raw weight totals alone cannot isolate each
-component’s physical contribution.
+We jointly trained GJ and the CNN while varying depth, width and dilation.
+All variants retain translation and reflection symmetry. These diagnostic
+VMC runs used the same phase-specific training budgets and observable
+criteria as above. The variants did not undergo separate ED qualification,
+so their results are excluded from the main capacity table.
+
+### One convolutional layer
+
+Each of the $w$ filters acts on a site and its two neighbors before
+SiLU activation and averaging over positions and orientations. The CNN
+adds $23w+1$ parameters, giving $L/2+23w+2$ in total. At width 1, all
+50 superfluid trials passed. At BKT, the pass count fell with ring size.
+
+| Sites | Total parameters | Superfluid passes | BKT passes | BKT misses | BKT unresolved |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 33 | 10 | 9 | 0 | 1 |
+| 24 | 37 | 10 | 7 | 0 | 3 |
+| 32 | 41 | 10 | 4 | 1 | 5 |
+| 48 | 49 | 10 | 2 | 4 | 4 |
+| 64 | 57 | 10 | 0 | 4 | 6 |
+
+Each phase and size used seeds 2301–2310. At BKT, 22 of 50 passed,
+9 missed and 19 remained unresolved. All definitive misses involved
+energy. The six unresolved one-layer runs at 64 sites are distinct
+from the three-layer checkpoints reevaluated above.
+
+**Deep Mott at 32 sites.** We tested widths 3, 6, 12 and 24 (87, 156,
+294 and 570 total parameters) with the same ten seeds per width. All
+40 trials missed the energy target in both evaluations. Without a
+passing width, we stopped the one-layer Mott search at 32 sites.
+The three-layer model passed with 201 parameters. Increasing width
+alone did not recover that accuracy under this protocol. This comparison
+cannot separate the effects of depth, spatial range and optimization.
+
+### Matched BKT pilot at 32 sites
+
+Entries show total parameters and passes out of two seeds (2301 and 2302).
+The one-layer width-1 trials are already included in the table above.
+
+| Dilations | Sites covered | Width 1 | Width 2 |
+| --- | ---: | ---: | ---: |
+| 1 | 3 | 41 (1/2) | 64 (2/2) |
+| 1, 2 | 7 | 48 (2/2) | 90 (2/2) |
+| 1, 1, 1 | 7 | 55 (1/2) | 116 (2/2) |
+| 1, 2, 4 (reference) | 15 | 55 (0/2) | 116 (2/2) |
+
+At width 1, the one-layer and undilated three-layer variants each had
+one unresolved trial. The reference had one miss and one unresolved
+trial in this pair, but passed for six of the full ten seeds. Two seeds
+alone provide little evidence for ranking the architectures.
 
 ## Implementation
 
