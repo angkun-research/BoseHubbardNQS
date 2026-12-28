@@ -273,7 +273,7 @@ alone provide little evidence for ranking the architectures.
 
 [Models](ed_fit.py) · [Parameter counts](ed_protocol.py) ·
 [Training](vmc_train.py) · [Frozen evaluation](vmc_evaluate.py) ·
-[Scoring](vmc_targets.py) · [DMRG](../../CriticalBehavior/src/dmrg.jl)
+[Scoring](vmc_targets.py) · [DMRG](../../CriticalBehavior/1D/dmrg.jl)
 
 Use [adaptive_vmc.py](adaptive_vmc.py) on a Slurm compute node. Start with
 `python adaptive_vmc.py plan --help` for the required inputs. For a fit
@@ -281,3 +281,7 @@ at index $i$, run `train` at that index, then `eval` at indices $2i$ and
 $2i+1$, then `report` against the same output directory. DMRG sweep rows
 list $L$, physical $U/t$, onsite cutoff and bond cap, in that order.
 Job launchers, manifests and detailed run notes stay local.
+
+For strict ED retests, use the source revision recorded with the original
+run. The move to `CriticalBehavior/1D` changed the import in `ed_fit.py`
+and therefore its source hash. Replay requires matching numerical source hashes.

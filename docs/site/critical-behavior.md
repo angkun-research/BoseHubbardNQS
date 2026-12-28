@@ -20,9 +20,8 @@ DMRG rings, compared with **$3.275(2)$** in the original analysis.
 | Essential exponent $\sigma$ in $\ln\xi\propto(U-U_c)^{-\sigma}$ | $0.52$ from continuing the published Mott-side RG flow | $1/2$ |
 
 Varying the fit windows and ring sizes gives $U_c/t=3.27399$–$3.27617$.
-Independent crossings on smaller rings drift with MPS bond dimension.
-[Full results and figures](https://github.com/angkun-research/BoseHubbardNQS/blob/main/CriticalBehavior/RESULTS.md) ·
-[Reproduce the analysis](https://github.com/angkun-research/BoseHubbardNQS/tree/main/CriticalBehavior#reproduce-the-analysis)
+Independent crossings on rings of 24–64 sites span 3.260–3.275.
+[Reproduce the analysis](https://github.com/angkun-research/BoseHubbardNQS/tree/main/CriticalBehavior/1D#reproduce-the-analysis)
 
 ## 2D transition in the 3D XY class
 
@@ -43,5 +42,4 @@ The crossing is 0.54% above the QMC value. The estimates still drift with
 system size and bond dimension, and the midpoint correlations leave $\eta$
 unresolved.
 [3D XY exponents](https://doi.org/10.1103/1d4g-483z) ·
-[Full results and figures](https://github.com/angkun-research/BoseHubbardNQS/blob/main/CriticalBehavior/2D/RESULTS.md) ·
 [Reproduce the analysis](https://github.com/angkun-research/BoseHubbardNQS/tree/main/CriticalBehavior/2D#reproduce-the-analysis)

@@ -3,7 +3,7 @@
 
 # Local run outputs and runtime caches
 /runs/
-/tmp/
+**/tmp/
 /julia-depot/
 /julia-generic/
 /matplotlib/
@@ -16,3 +16,11 @@
 
 # Machine-specific launchers and local run instructions
 /HPCtemp/
+
+# Generated measurements, figures and sweep exports
+**/results/
+**/figures/
+**/sweeps/
+*.pdf
+*.tar.gz
+*.zip

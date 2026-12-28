@@ -1,69 +1,64 @@
-# Unit-filled square-lattice Bose–Hubbard transition
+# Square-lattice Bose–Hubbard transition
 
-This study uses $L\times L$ square tori, $L\ge 3$, at zero temperature and fixed particle number $N=L^2$. Both physical axes wrap. With hopping $t=1$, the Hamiltonian is
-$$
-H=-t\sum_{\langle ij\rangle}(b_i^\dagger b_j+b_j^\dagger b_i)
-  +\frac U2\sum_i n_i(n_i-1).
-$$
-The interaction $U$ and inclusive cutoff `nmax` follow [the established 2D ED model](../../pythonTest/2D/exact_diagonalization.py). The $L=2$ bond convention in that model gives only two neighbors per site, so the finite-size series begins at $L=3$.
+At unit filling on periodic squares, the zero-temperature transition belongs
+to the 3D XY universality class. We use hopping $t=1$, interaction
+$U n_i(n_i-1)/2$ and occupations from zero through four.
+[1D study](../1D/README.md) · [Study overview](../README.md)
 
-[Website summary](../../docs/site/critical-behavior.md#2d-transition-in-the-3d-xy-class) ·
-[Numerical results](RESULTS.md) · [Charge-gap fits](GAP-SCALING.md) ·
-[Sweep manifests](sweeps/) · [Archived measurements and figures](results/)
+## Finite-size results
 
-## Published targets
+The scaled charge gaps for the 5×5 and 6×6 tori cross at **$U^*/t=16.833$**
+with $z=1$. This is 0.54% above the [QMC benchmark](https://doi.org/10.1103/PhysRevLett.110.170403).
+Increasing the 6×6 bond cap from 512 to 1024 shifted the crossing from
+16.899 to 16.833. This sensitivity limits the precision of the estimate.
 
-The zero-temperature transition belongs to the three-dimensional XY universality class. A separate BKT transition occurs at finite temperature on the superfluid side. [Bose–Hubbard worm QMC](https://arxiv.org/abs/0710.2703)
+| Quantity | Finite-size DMRG | Reference |
+| --- | ---: | ---: |
+| Scaled-gap crossing | 16.833 | 16.7424(1) |
+| Correlation-length exponent from crossing slopes | 0.721 | 0.671718(23) |
+| Dynamical exponent from the gap ratio | 1.052 | 1 |
+| Anomalous dimension from midpoint correlations | −0.078 to 0.028 | 0.03816(2) |
 
-| Quantity | Target | Source |
-| --- | ---: | --- |
-| $U_c/t$ | $16.7424(1)$ | [Chen et al., PRL 110, 170403 (2013)](https://doi.org/10.1103/PhysRevLett.110.170403) |
-| $\nu$, correlation-length exponent | $0.671718(23)$ | [Hasenbusch, PRB 112, 184512 (2025)](https://doi.org/10.1103/1d4g-483z) |
-| $\eta$, anomalous dimension | $0.03816(2)$ | [Hasenbusch, PRB 112, 184512 (2025)](https://doi.org/10.1103/1d4g-483z) |
-| $z$, dynamical exponent | $1$ | [Emergent Lorentz invariance at fixed filling](https://doi.org/10.1103/PhysRevLett.110.170403) |
-| $\omega$, leading correction-to-scaling exponent | $0.789(4)$ | [Hasenbusch, PRB 100, 224517 (2019)](https://doi.org/10.1103/PhysRevB.100.224517) |
-
-The early Bose–Hubbard worm QMC result $t/U_c=0.05974(3)$ corresponds to $U_c/t\simeq16.739(8)$. Söyler et al. reported $16.7424(5)$ for the clean limit in 2011. The static exponents follow the three-dimensional XY universality class. For example, hyperscaling gives the order-parameter exponent $\beta=\nu(1+\eta)/2\simeq0.34868$. [Capogrosso-Sansone et al. (2008)](https://arxiv.org/abs/0710.2703) · [Söyler et al. (2011)](https://arxiv.org/abs/1107.5437) · [Periodic Bose–Hubbard QMC and XY universality](https://pmc.ncbi.nlm.nih.gov/articles/PMC5133547/)
-
-## Finite-size observables
-
-- Compute equal-time $n(\mathbf{k})=L^{-2}\sum_{ij} e^{i\mathbf{k}\cdot(\mathbf{r}_j-\mathbf{r}_i)}\langle b_i^\dagger b_j\rangle$, using both first nonzero momenta $(2\pi/L,0)$ and $(0,2\pi/L)$ and denoting their mean by $\bar n_k$. Their difference and the range of site densities diagnose symmetry breaking by the finite-bond-dimension MPS.
-- Find pairwise crossings of $R=1-\bar n_k/n(0)$ using only the common sampled coupling interval. Near the transition $R=F((U-U_c)L^{1/\nu})$ to leading order, so $\partial_U R\propto L^{1/\nu}$ and a pairwise slope ratio yields an effective $\nu$. The analysis also checks crossings of the lattice second-moment ratio $\xi_{\rm 2nd}/L=\sqrt{R/(1-R)}/[2L\sin(\pi/L)]$. Drift across size pairs and sensitivity to interpolator and bond dimension set the accuracy of this method.
-- At the published coupling $n(0)\sim L^{2-z-\eta}$. The code reports `eta_raw` and `eta_subtracted` assuming $z=1$, with the latter using $n(0)-\bar n_k$ to reduce a momentum-independent short-distance contribution. At this same coupling $\Delta_c=E(N+1)+E(N-1)-2E(N)\sim L^{-z}$. Report these as finite-size tests at the published coupling. The energies of all three sectors must be stable for a gap estimate.
-- The charged-sector scan also checks crossings of $L\Delta_c$ with $z=1$ fixed. This gives a complementary coupling estimate and slope test with finite-size corrections of its own.
-- Check the $3\times3$ torus against the existing ED Hamiltonian in all three particle sectors. Compare multiple bond dimensions and onsite cutoffs at fixed $L,U$. Small sweep-to-sweep energy changes and small discarded weights are diagnostics. Explicit changes in the measured observables with bond dimension, cutoff and starting state determine which points are resolved. Use the analysis PDF and individual estimates to check scale drift before interpreting any exponent as asymptotic.
-
-For the stopping check, use a 1% relative change between the two largest bond dimensions as the target for the gap and one-body observables at the benchmark coupling. A crossing must also be stable against changing the observable and dropping the smallest size before it can support a thermodynamic estimate. Keep the largest completed torus in the report with its measured sensitivity if the test fails.
+The gap ratio uses the published critical coupling. The 4×4 and 6×6
+midpoint estimates depend strongly on direction, leaving the anomalous
+dimension unresolved. [3D XY exponents](https://doi.org/10.1103/1d4g-483z)
 
 ## Reproduce the analysis
 
-The [measurement archive](results/measurements.tar.gz) contains the solver TOMLs and ED reference, including the partial pilot records needed to recover the split $L=6$ sectors. An archive replay reproduced all four JSON reports, the 65-row pilot CSV, and the three retained figures up to PDF creation timestamps.
+For $N=L^2$, compute the charge gap
+$\Delta_c=E_0(N+1)+E_0(N-1)-2E_0(N)$.
+Following [Capogrosso-Sansone et al., Fig. 2](https://arxiv.org/abs/0710.2703),
+fit $L\Delta_c/t$ against $t/U$ and intersect the fitted lines.
 
-Run the following from `CriticalBehavior/2D/` with Python 3.11 or later and NumPy, SciPy, and Matplotlib installed.
-
-```bash
-work_dir=$(mktemp -d)
-tar -xzf results/measurements.tar.gz -C "$work_dir"
-
-python3 analyze.py "$work_dir/pilot" "$work_dir/summary"
-python3 gap_scaling.py "$work_dir/pilot" "$work_dir/gap-scaling-baseline"
-python3 gap_scaling.py "$work_dir/staged" "$work_dir/gap-scaling-through-512" 512
-python3 gap_scaling.py "$work_dir/staged" "$work_dir/gap-scaling-final"
-```
-
-## Rerun the solver
-
-Use Julia 1.11 and the [pinned environment](../Project.toml) and [manifest](../Manifest.toml). The [sweep manifests](sweeps/) specify the model and solver settings. Each staged row solves one particle-number sector. To repeat the three-sector ED check from `CriticalBehavior/2D/`, run the following.
+Run the blocks as one Bash script from this directory on compute resources with Julia 1.11, Python
+3.11+, NumPy, SciPy and Matplotlib. Use a fresh scratch directory per study.
+Each sector has a separate checkpoint. Start with the 3×3 ED comparison.
 
 ```bash
 julia --project=.. -e 'using Pkg; Pkg.instantiate()'
+set -e
 work_dir=$(mktemp -d)
-while IFS=$'\t' read -r name L U nmax offset seed stages; do
-  julia --project=.. --threads=1 staged_dmrg.jl "$L" "$U" "$nmax" \
-    "$offset" "$seed" "$stages" "$work_dir/$name"
-done < sweeps/staged-smoke.tsv
+solve_sectors() {
+  local L=$1 U=$2 stages=$3 offset
+  for offset in -1 0 1; do
+    julia --project=.. --threads=1 staged_dmrg.jl "$L" "$U" 4 "$offset" 123 "$stages" \
+      "$work_dir/L$L-U$U-sector$offset" || return 1
+  done
+}
+solve_sectors 3 16.7424 32:2,128:4,256:4
 python3 validate_ed.py "$work_dir/ed.json"
-python3 analyze.py "$work_dir" "$work_dir/smoke"
+python3 analyze.py "$work_dir" "$work_dir/check"
 ```
 
-The ED comparison appears under `ed_comparison` in `smoke.json`. Each solver process uses one Julia thread. On systems with a job scheduler, the independent manifest rows can run concurrently with distinct output prefixes.
+Inspect `ed_comparison` in `check.json`. To reproduce the historical DMRG
+crossing, use the following schedules in the same shell. The full scan
+requires substantially more resources than the ED check.
+
+```bash
+for U in 16.60 16.7424 16.90 17.10; do
+  solve_sectors 4 "$U" 32:1,64:1,128:2,256:3,384:6
+  solve_sectors 5 "$U" 32:1,64:1,128:2,256:3,384:6,512:6
+  solve_sectors 6 "$U" 32:1,64:1,128:2,256:3,384:6,512:6,768:4,1024:6
+done
+python3 gap_scaling.py "$work_dir" "$work_dir/gaps"
+```

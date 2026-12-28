@@ -94,7 +94,7 @@ def source_provenance():
     version = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True)
     paths = (
         "ScalingStudy/1D/ed_fidelity.py", "ScalingStudy/1D/ed_fit.py", "ScalingStudy/1D/ed_protocol.py",
-        "CriticalBehavior/src/ed.py", "pythonTest/NeuralNetworkClass.py",
+        "CriticalBehavior/1D/ed.py", "pythonTest/NeuralNetworkClass.py",
     )
     return {"revision": version.stdout.strip() or None, "argv": sys.argv, "host": socket.gethostname(),
             "source_sha256": {path: hashlib.sha256((REPO / path).read_bytes()).hexdigest() for path in paths}}

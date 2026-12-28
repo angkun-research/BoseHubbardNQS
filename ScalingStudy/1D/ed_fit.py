@@ -23,7 +23,7 @@ from ed_protocol import (
 
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "CriticalBehavior" / "src"))
+sys.path.insert(0, str(REPO / "CriticalBehavior" / "1D"))
 sys.path.insert(0, str(REPO / "pythonTest"))
 import ed as reference_ed
 import NeuralNetworkClass as legacy_models

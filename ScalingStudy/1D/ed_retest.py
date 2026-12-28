@@ -29,7 +29,7 @@ from ed_protocol import CHECKPOINT_FRACTIONS, CONFIRM_SEEDS, GATE, PHASES, SCREE
 
 
 REPLAY_ATOL = 1e-8
-CORE_SOURCES = ("ScalingStudy/1D/ed_fit.py", "CriticalBehavior/src/ed.py", "pythonTest/NeuralNetworkClass.py")
+CORE_SOURCES = ("ScalingStudy/1D/ed_fit.py", "CriticalBehavior/1D/ed.py", "pythonTest/NeuralNetworkClass.py")
 RUNTIME_KEYS = ("device", "torch", "numpy", "scipy", "cuda", "gpu")
 REPLAY_POLICY = ("Same host, numerical packages, numerical source hashes and trial settings. Original checkpoint "
                  "scores must agree within 1e-8 with unchanged target crossings. Bitwise Adam state is unverified.")
